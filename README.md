@@ -30,7 +30,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
 - **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
 - **Remembers where you were** — queue, current track, playback position, shuffle/repeat and the open screen survive app restart / reboot (restored paused; press play to resume).
-- **In-app Settings** — haptics, iPod click sound, scroll speed, body colour (Silver / Graphite), mobile bitrate cap, sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
+- **In-app Settings** — haptics, iPod click sound, scroll speed, body colour (Silver / Graphite), wheel style (Glossy / Classic), mobile bitrate cap, sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
 - **Visual polish** — glossy gradient click wheel with highlight arcs, album-art reflection under Now Playing cover art, and a Silver or Graphite body.
 - **Music-only device** — HOME + LAUNCHER intent filters.
 
@@ -80,6 +80,8 @@ export ANDROID_SDK_ROOT=/path/to/android-sdk      # or put the SDK at ./sdk
 
 `build.sh` runs `aapt2 link` → `javac --release 17` → `d8 --min-api 21` → `zipalign` → `apksigner` with the debug keystore (`~/.android/debug.keystore`, created on first run if missing).
 
+Device-free checks: `./check.sh` compiles `Subsonic.java` with `check/SubsonicCheck.java` and runs plain `java` (no JUnit, no phone). GitHub Actions runs checks and the build on every push/PR (`.github/workflows/build.yml`).
+
 ## Release
 
 ```bash
@@ -87,7 +89,7 @@ export ANDROID_SDK_ROOT=/path/to/android-sdk      # or put the SDK at ./sdk
 ./release.sh v1.2 -m "Now-playing banner, seek, and fixes"  # custom notes
 ```
 
-`release.sh` requires a clean `main` checkout, an available Android SDK and an authenticated `gh` CLI. It increments `versionCode` and sets `versionName` in `AndroidManifest.xml`, commits the bump (`chore: release vX.Y`), runs `./build.sh`, creates tag `vX.Y`, pushes `main` + the tag, and publishes a GitHub release with `pod.apk` attached.
+`release.sh` requires a clean `main` checkout, an available Android SDK and an authenticated `gh` CLI. It increments `versionCode` and sets `versionName` in `AndroidManifest.xml`, commits the bump (`chore: release vX.Y`), runs `./build.sh`, creates tag `vX.Y`, pushes `main` + the tag, and publishes a GitHub release with `pod.apk` attached. On tag `v*`, GitHub Actions also builds and attaches the APK to the release (or creates the release if missing). See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ## Install
 
@@ -123,9 +125,17 @@ Auth is Subsonic salted-MD5 (`t = md5(pass + salt)`) — the password itself is 
 
 ## Phone prep (optional)
 
-`debloat/a32_debloat.sh` removes Google services and Samsung bloat with `pm uninstall --user 0` (reversible: `restore <pkg>` or `restore-all`; `list` shows progress). Usage: `A32_SERIAL=<serial> debloat/a32_debloat.sh apply|list|restore-all`.
+One command turns a fresh phone into a music-only Pod (`--dry-run` prints every adb command first):
 
-After GMS is gone, disable the package verifier or `adb install` hangs forever, and pre-confirm immersive mode:
+```bash
+./ipodify.sh --dry-run          # preview the settings it will apply
+./ipodify.sh                    # verifier off, immersive confirmed, Pod home, DND, animations off
+./ipodify.sh --debloat          # also run debloat/a32_debloat.sh (Galaxy A32 SM-A325F ONLY!)
+```
+
+`--debloat` calls `debloat/a32_debloat.sh`, which removes Google services and Samsung bloat with `pm uninstall --user 0` (reversible: `restore <pkg>` or `restore-all`; `list` shows progress). Its package list is **Galaxy A32 (SM-A325F / One UI 5.1) specific** — use it only on that model. Usage: `A32_SERIAL=<serial> debloat/a32_debloat.sh apply|list|restore-all`.
+
+After GMS is gone, disable the package verifier or `adb install` hangs forever, and pre-confirm immersive mode (these are part of `ipodify.sh`):
 
 ```bash
 adb shell settings put global verifier_verify_adb_installs 0
@@ -141,8 +151,13 @@ src/com/adil/pod/PodView.java        drawn screen + click wheel + navigation + M
 src/com/adil/pod/Subsonic.java       Subsonic REST client (md5 token auth, org.json)
 AndroidManifest.xml
 build.sh                             raw SDK build (no gradle)
+check.sh                             device-free JVM checks (check/SubsonicCheck.java)
 release.sh                           bump version, build, tag, push, publish GitHub release
+ipodify.sh                           one-command phone provisioning (--dry-run)
 debloat/a32_debloat.sh               reversible de-Google / de-Samsung package list
+.github/workflows/build.yml          CI: checks, APK build, artifact, release attach on v*
+CHANGELOG.md                         release history
+CONTRIBUTING.md                      code rules, checks, commit and doc conventions
 pod.conf.example
 screenshots/
 ```
@@ -154,6 +169,10 @@ screenshots/
 - `MediaPlayer.setWakeMode` needs the **WAKE_LOCK** permission or `start()` throws `SecurityException`.
 - `launchMode="singleInstance"` — otherwise pressing HOME spawns a new instance and wipes the queue.
 - Without a MediaSession **and** a MediaStyle notification, Android 13 shows no lock-screen media widget.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for build/check commands, code rules, commit style and the issue templates in `.github/ISSUE_TEMPLATE/`.
 
 ## License
 

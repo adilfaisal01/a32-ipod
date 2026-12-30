@@ -764,6 +764,7 @@ public final class PodView extends View {
     // settings
     private boolean hapticsOn = true, clickSound = false, darkBody = false;
     private String scrollSpeed = "normal";
+    private String wheelStyle = "glossy";
     private int mobileBitrate = 0;
     private ToneGenerator tone;
 
@@ -807,6 +808,8 @@ public final class PodView extends View {
         scrollSpeed = sp.getString("scroll", "normal");
         if (!"slow".equals(scrollSpeed) && !"fast".equals(scrollSpeed)) scrollSpeed = "normal";
         darkBody = "graphite".equals(sp.getString("body", "silver"));
+        wheelStyle = sp.getString("wheelStyle", "glossy");
+        if (!"classic".equals(wheelStyle)) wheelStyle = "glossy";
         mobileBitrate = sp.getInt("mobileBitrate", 0);
         E.ensureInit(ctx);
     }
@@ -1509,6 +1512,36 @@ public final class PodView extends View {
     }
 
     private void drawWheel(Canvas c) {
+        if ("classic".equals(wheelStyle)) {
+            boolean dark = darkBody;
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(dark ? 0xFF3A3A3A : 0xFFCFCFCF);
+            c.drawCircle(wcx, wcy, wr, p);
+            p.setColor(dark ? 0xFF2A2A2A : 0xFFEDEDED);
+            c.drawCircle(wcx, wcy, winner - 3 * d, p);
+            p.setColor(dark ? 0xFF444444 : 0xFFD9D9D9);
+            c.drawCircle(wcx, wcy, winner * 0.60f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.6f * d);
+            p.setColor(dark ? 0xFF1F1F1F : 0xFFB2B2B2);
+            c.drawCircle(wcx, wcy, wr, p);
+            c.drawCircle(wcx, wcy, winner, p);
+            c.drawCircle(wcx, wcy, winner * 0.60f, p);
+
+            float midR = (wr + winner) / 2f;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(wheelText());
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextSize(wr * 0.135f);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("MENU", wcx, wcy - midR + wr * 0.05f, p);
+
+            drawTrackIcons(c, midR, true);
+            drawTrackIcons(c, midR, false);
+            drawPlayPause(c, wcy + midR);
+            return;
+        }
         // drop shadow
         p.setStyle(Paint.Style.FILL);
         p.setShader(null);
@@ -1998,6 +2031,7 @@ public final class PodView extends View {
         s.rows.add(new Subsonic.Row("click", "Click sound", clickSound ? "On" : "Off", null));
         s.rows.add(new Subsonic.Row("scroll", "Scroll speed", cap(scrollSpeed), null));
         s.rows.add(new Subsonic.Row("body", "Body color", darkBody ? "Graphite" : "Silver", null));
+        s.rows.add(new Subsonic.Row("wheel", "Wheel style", "classic".equals(wheelStyle) ? "Classic" : "Glossy", null));
         s.rows.add(new Subsonic.Row("bitrate", "Mobile bitrate", mobileBitrate <= 0 ? "Off" : mobileBitrate + " kbps", null));
         s.rows.add(new Subsonic.Row("sleep", "Sleep timer", sleepLabel(), null));
         s.rows.add(new Subsonic.Row("cache", "Cache limit", cacheCapLabel(), null));
@@ -2044,6 +2078,10 @@ public final class PodView extends View {
             case "body":
                 darkBody = !darkBody;
                 sp.edit().putString("body", darkBody ? "graphite" : "silver").apply();
+                break;
+            case "wheel":
+                wheelStyle = "classic".equals(wheelStyle) ? "glossy" : "classic";
+                sp.edit().putString("wheelStyle", wheelStyle).apply();
                 break;
             case "bitrate":
                 mobileBitrate = mobileBitrate == 0 ? 128 : mobileBitrate == 128 ? 256 : 0;
