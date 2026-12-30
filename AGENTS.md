@@ -4,14 +4,16 @@
 
 - `README.md` — what the app is, build/install steps, controls, and the "Gotchas learned the hard way" list.
 - `ONBOARDING.md` — the user-facing first-run flow (setup form → home screen → wheel).
+- `CONTRIBUTING.md` — code rules, checks, commit style, doc/CHANGELOG expectations.
 
-There is no gradle project, test suite, or CI; `build.sh` and `AndroidManifest.xml` are the whole build definition.
+There is no gradle project; `build.sh`, `AndroidManifest.xml`, `check.sh` and `.github/workflows/build.yml` are the whole build/test/CI definition.
 
 ## Verify before claiming
 
-No test or lint step — compilation is the check:
+No device test suite — compilation and the JVM checks are the gate:
 
 ```bash
+./check.sh          # device-free Subsonic checks (JDK 17 + platform android-34)
 ./build.sh          # → build/pod.apk; needs JDK 17+ and an Android SDK
 ```
 
