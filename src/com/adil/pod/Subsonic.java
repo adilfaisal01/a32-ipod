@@ -190,6 +190,35 @@ public class Subsonic {
         return songRows(arr(r.optJSONObject("playlist"), "entry"));
     }
 
+    /** Append songs to the Navidrome "On-The-Go" playlist, creating it on first use. */
+    public void addToOnTheGo(List<String> songIds) throws Exception {
+        if (songIds == null || songIds.isEmpty()) return;
+        String pid = null;
+        JSONObject r = call("getPlaylists");
+        JSONArray a = arr(r.optJSONObject("playlists"), "playlist");
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            if ("On-The-Go".equals(o.optString("name"))) { pid = o.optString("id"); break; }
+        }
+        if (pid == null || pid.isEmpty()) {
+            String[] kv = new String[2 + songIds.size() * 2];
+            kv[0] = "name"; kv[1] = "On-The-Go";
+            for (int i = 0; i < songIds.size(); i++) {
+                kv[2 + i * 2] = "songId";
+                kv[3 + i * 2] = songIds.get(i);
+            }
+            call("createPlaylist", kv);
+        } else {
+            String[] kv = new String[2 + songIds.size() * 2];
+            kv[0] = "playlistId"; kv[1] = pid;
+            for (int i = 0; i < songIds.size(); i++) {
+                kv[2 + i * 2] = "songIdToAdd";
+                kv[3 + i * 2] = songIds.get(i);
+            }
+            call("updatePlaylist", kv);
+        }
+    }
+
     private List<Row> songRows(JSONArray a) throws Exception {
         List<Row> out = new ArrayList<>();
         for (int i = 0; i < a.length(); i++) {

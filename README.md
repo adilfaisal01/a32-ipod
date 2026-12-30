@@ -19,6 +19,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Up Next** — tap the **N of M ›** pill at the top of Now Playing to see the upcoming queue; tap a row to jump to it.
 - **Playback modes** — tap **Shuffle** and **Repeat** pills at the top of Now Playing: shuffle reorders the queue (and restores album order when switched off); repeat cycles Off → All → One. A finished track restarts on play.
 - **Cover Flow** — pure-Canvas 3D carousel of every album: rotate the wheel to flip through covers, centre opens that album's songs.
+- **On-The-Go playlist** — hold the centre button on a song row to append it to **On-The-Go**; hold centre on an album row (Albums, an artist's albums, Cover Flow) to append the whole album. The playlist lives on Navidrome as a normal playlist and appears under **Playlists**.
 - **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming.
 - **Offline cache** — each played track is downloaded to `Android/data/com.adil.pod/files/cache` and played from there; a **Downloaded** list on the root menu plays them offline. LRU budget set in Settings (default 2 GB).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
@@ -45,6 +46,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 | Hold centre on Now Playing, then turn the wheel (one finger slides out / two fingers) | seek ±5 s per detent |
 | Tap the **N of M ›** pill on Now Playing | open the **Up Next** queue; tap a row to jump |
 | Cover Flow: rotate the wheel / tap centre | flip through album art / open that album's songs |
+| Hold centre on a song row / album row | add the song / whole album to **On-The-Go** |
 | Tap **Shuffle** / **Repeat** pills on Now Playing | toggle shuffle / cycle repeat Off → All → One |
 
 Rotation step is 0.20 rad by default (≈ 11.5°, about 70 px of arc; Slow 0.32 / Fast 0.12 in Settings) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).

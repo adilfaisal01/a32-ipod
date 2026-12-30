@@ -37,6 +37,7 @@ import android.os.Looper;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -706,10 +707,20 @@ public final class PodView extends View {
     private int centerPointerId = -1, wheelPointerId = -1;
     private final Runnable centerHold = new Runnable() {
         @Override public void run() {
-            if (centerDown && !rotated && "nowplaying".equals(top().kind)) {
+            if (!centerDown || rotated) return;
+            String kind = top().kind;
+            if ("nowplaying".equals(kind)) {
                 centerHeld = true;
                 feedback(HapticFeedbackConstants.LONG_PRESS);
                 invalidate();
+            } else if (isSongList(kind) && !top().rows.isEmpty()) {
+                centerHeld = true;
+                feedback(HapticFeedbackConstants.LONG_PRESS);
+                addCurrentToOnTheGo();
+            } else if (isAlbumList(kind) && !top().rows.isEmpty()) {
+                centerHeld = true;
+                feedback(HapticFeedbackConstants.LONG_PRESS);
+                addAlbumToOnTheGo(top());
             }
         }
     };
@@ -1515,7 +1526,7 @@ public final class PodView extends View {
                 wheelDown = !centerDown && dist <= wr * 1.06;
                 lastAng = Math.atan2(dy, dx);
                 accum = 0; rotated = false;
-                if (centerDown && "nowplaying".equals(top().kind)) {
+                if (centerDown) {
                     centerPointerId = e.getPointerId(0);
                     ui.postDelayed(centerHold, 400);
                 }
@@ -1873,6 +1884,54 @@ public final class PodView extends View {
         s.ctx = id;
         stack.add(s);
         load(s, () -> s.rows = api.artistAlbums(id));
+    }
+
+    private static boolean isSongList(String kind) {
+        return "songs".equals(kind) || "album".equals(kind) || "playlist".equals(kind)
+                || "downloaded".equals(kind) || "upnext".equals(kind);
+    }
+
+    private static boolean isAlbumList(String kind) {
+        return "albums".equals(kind) || "artist".equals(kind) || "coverflow".equals(kind);
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private void addCurrentToOnTheGo() {
+        Screen s = top();
+        if (s.rows.isEmpty() || s.sel < 0 || s.sel >= s.rows.size()) return;
+        final Subsonic.Row r = s.rows.get(s.sel);
+        final Subsonic a = api;
+        E.pool.execute(() -> {
+            try {
+                List<String> ids = new ArrayList<>();
+                ids.add(r.id);
+                a.addToOnTheGo(ids);
+                ui.post(() -> toast("Added to On-The-Go"));
+            } catch (Exception ex) {
+                ui.post(() -> toast("On-The-Go failed: " + ex.getMessage()));
+            }
+        });
+    }
+
+    private void addAlbumToOnTheGo(final Screen s) {
+        if (s.rows.isEmpty() || s.sel < 0 || s.sel >= s.rows.size()) return;
+        final Subsonic.Row r = s.rows.get(s.sel);
+        final Subsonic a = api;
+        E.pool.execute(() -> {
+            try {
+                List<Subsonic.Row> songs = a.albumSongs(r.id);
+                List<String> ids = new ArrayList<>();
+                for (Subsonic.Row x : songs) ids.add(x.id);
+                if (ids.isEmpty()) throw new Exception("no songs");
+                a.addToOnTheGo(ids);
+                ui.post(() -> toast("Added album to On-The-Go"));
+            } catch (Exception ex) {
+                ui.post(() -> toast("On-The-Go failed: " + ex.getMessage()));
+            }
+        });
     }
 
     private void openAlbum(String id) {
