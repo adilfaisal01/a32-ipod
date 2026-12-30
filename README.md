@@ -15,10 +15,11 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Volume rocker = a physical scroll wheel** in list screens, and real volume again on Now Playing.
 - **Now-playing banner** under the list — current song, artist and a mini progress line; tap it to jump to Now Playing.
 - **Seek** — tap or drag the progress bar on Now Playing to jump anywhere in the track.
-- **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming (no downloads).
+- **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming.
+- **Offline cache** — each played track is downloaded to `Android/data/com.adil.pod/files/cache` and played from there; a **Downloaded** list on the root menu plays them offline. LRU budget set in Settings (default 2 GB).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
 - **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
-- **In-app Settings** — haptics, iPod click sound, scroll speed, sleep timer, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
+- **In-app Settings** — haptics, iPod click sound, scroll speed, sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
 - **Music-only device** — HOME + LAUNCHER intent filters.
 
 ## Controls

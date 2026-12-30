@@ -6,6 +6,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -19,7 +21,7 @@ public class Subsonic {
     /** One row in any list screen. */
     public static class Row {
         public final String id, title, sub, cover;
-        public String artist = "", album = "";
+        public String artist = "", album = "", suffix = "";
         public Row(String id, String title, String sub, String cover) {
             this.id = id; this.title = title; this.sub = sub; this.cover = cover;
         }
@@ -67,6 +69,35 @@ public class Subsonic {
 
     public String coverUrl(String id, int size) {
         return base + "/rest/getCoverArt?id=" + enc(id) + "&size=" + size + "&" + auth();
+    }
+
+    /** Fetch a track's stream into {@code out} (written via a sibling .part file, then renamed). */
+    public void download(String id, File out) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) URI.create(streamUrl(id)).toURL().openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(30000);
+        if (c.getResponseCode() >= 400) throw new Exception("HTTP " + c.getResponseCode());
+        File tmp = new File(out.getPath() + "." + System.nanoTime() + ".part");
+        InputStream in = null;
+        FileOutputStream fo = null;
+        try {
+            in = c.getInputStream();
+            fo = new FileOutputStream(tmp);
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+            fo.flush();
+            fo.close(); fo = null;
+            in.close(); in = null;
+            if (!tmp.renameTo(out)) throw new Exception("cannot rename download");
+        } catch (Exception e) {
+            if (fo != null) try { fo.close(); } catch (Exception ignored) { }
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+            tmp.delete();
+            throw e;
+        } finally {
+            c.disconnect();
+        }
     }
 
     private JSONObject call(String endpoint, String... kv) throws Exception {
@@ -169,6 +200,7 @@ public class Subsonic {
             Row r = new Row(o.optString("id"), title, fmt(o.optInt("duration", 0)), o.optString("coverArt", null));
             r.artist = o.optString("artist", "");
             r.album = o.optString("album", "");
+            r.suffix = o.optString("suffix", "");
             out.add(r);
         }
         return out;

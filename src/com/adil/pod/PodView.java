@@ -32,6 +32,13 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -94,11 +101,23 @@ public final class PodView extends View {
         long lastSync;
         long sleepEndsAt;
         int sleepMinutes;
+        File cacheDir;
+        final Map<String, CacheEntry> index = new LinkedHashMap<>();
+        int playToken;
+        static class CacheEntry {
+            String id, title, artist, album, cover, suffix;
+            long size, lastUsed;
+        }
         static final String CH = "pod";
 
         void ensureInit(Context ctx) {
             if (appCtx != null) return;
             appCtx = ctx.getApplicationContext();
+            File dir = appCtx.getExternalFilesDir("cache");
+            if (dir == null) dir = new File(appCtx.getFilesDir(), "cache");
+            if (!dir.exists()) dir.mkdirs();
+            cacheDir = dir;
+            loadDownloadIndex();
             mp.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
@@ -214,10 +233,163 @@ public final class PodView extends View {
             playAt(i);
         }
 
+        // ---------------- offline cache (LRU) ----------------
+
+        private static String safeName(String id) {
+            if (id == null || id.isEmpty()) return "x";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < id.length(); i++) {
+                char c = id.charAt(i);
+                boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                sb.append(ok ? c : '_');
+            }
+            return sb.toString();
+        }
+
+        private static String extFor(String suffix) {
+            String s = suffix == null ? "" : suffix.toLowerCase();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) sb.append(c);
+            }
+            return sb.length() == 0 ? "mp3" : sb.toString();
+        }
+
+        File cacheFile(String id, String suffix) {
+            return new File(cacheDir, safeName(id) + "." + extFor(suffix));
+        }
+
+        String playingId() {
+            if (qidx >= 0 && qidx < queue.size()) return queue.get(qidx).id;
+            return null;
+        }
+
+        long cacheCapBytes() {
+            int gb = appCtx.getSharedPreferences("pod", Context.MODE_PRIVATE).getInt("cacheGb", 2);
+            if (gb < 1) gb = 1;
+            return gb * 1024L * 1024L * 1024L;
+        }
+
+        private static byte[] readAll(File f) throws Exception {
+            FileInputStream in = new FileInputStream(f);
+            try {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                return bo.toByteArray();
+            } finally { in.close(); }
+        }
+
+        private void loadDownloadIndex() {
+            try {
+                File f = new File(cacheDir, "index.json");
+                if (!f.isFile()) return;
+                JSONArray arr = new JSONArray(new String(readAll(f), "UTF-8"));
+                synchronized (this) {
+                    index.clear();
+                    boolean pruned = false;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.getJSONObject(i);
+                        CacheEntry e = new CacheEntry();
+                        e.id = o.optString("id");
+                        e.title = o.optString("title", "?");
+                        e.artist = o.optString("artist", "");
+                        e.album = o.optString("album", "");
+                        e.cover = o.optString("cover", null);
+                        if (e.cover != null && e.cover.isEmpty()) e.cover = null;
+                        e.suffix = o.optString("suffix", "");
+                        e.size = o.optLong("size", 0);
+                        e.lastUsed = o.optLong("lastUsed", 0);
+                        if (e.id == null || e.id.isEmpty()) continue;
+                        File c = cacheFile(e.id, e.suffix);
+                        if (!c.isFile() || c.length() == 0) { pruned = true; continue; }
+                        e.size = c.length();
+                        index.put(e.id, e);
+                    }
+                    if (pruned) saveIndexLocked();
+                }
+            } catch (Exception ignored) { }
+        }
+
+        private void saveIndexLocked() {
+            try {
+                JSONArray arr = new JSONArray();
+                for (CacheEntry e : index.values()) {
+                    JSONObject o = new JSONObject();
+                    o.put("id", e.id);
+                    o.put("title", e.title == null ? "" : e.title);
+                    o.put("artist", e.artist == null ? "" : e.artist);
+                    o.put("album", e.album == null ? "" : e.album);
+                    if (e.cover != null && !e.cover.isEmpty()) o.put("cover", e.cover);
+                    o.put("suffix", e.suffix == null ? "" : e.suffix);
+                    o.put("size", e.size);
+                    o.put("lastUsed", e.lastUsed);
+                    arr.put(o);
+                }
+                File tmp = new File(cacheDir, "index.json.tmp");
+                FileOutputStream fo = new FileOutputStream(tmp);
+                try { fo.write(arr.toString().getBytes("UTF-8")); } finally { fo.close(); }
+                File dst = new File(cacheDir, "index.json");
+                if (!tmp.renameTo(dst)) { dst.delete(); tmp.renameTo(dst); }
+            } catch (Exception ignored) { }
+        }
+
+        private void touchLocked(String id) {
+            CacheEntry ce = index.get(id);
+            if (ce != null) {
+                ce.lastUsed = System.currentTimeMillis();
+                saveIndexLocked();
+            }
+        }
+
+        private void evictLocked(String keepId) {
+            long total = 0;
+            for (CacheEntry e : index.values()) total += e.size;
+            long cap = cacheCapBytes();
+            String playing = playingId();
+            while (total > cap) {
+                CacheEntry oldest = null;
+                for (CacheEntry e : index.values()) {
+                    if (e.id.equals(keepId) || e.id.equals(playing)) continue;
+                    if (oldest == null || e.lastUsed < oldest.lastUsed) oldest = e;
+                }
+                if (oldest == null) break;
+                cacheFile(oldest.id, oldest.suffix).delete();
+                index.remove(oldest.id);
+                total -= oldest.size;
+            }
+        }
+
+        void evictCache() {
+            synchronized (this) {
+                evictLocked(playingId());
+                saveIndexLocked();
+            }
+        }
+
+        List<Subsonic.Row> downloadedRows() {
+            List<Subsonic.Row> out = new ArrayList<>();
+            synchronized (this) {
+                for (CacheEntry e : index.values()) {
+                    if (!cacheFile(e.id, e.suffix).isFile()) continue;
+                    Subsonic.Row r = new Subsonic.Row(e.id, e.title, e.artist, e.cover);
+                    r.artist = e.artist;
+                    r.album = e.album;
+                    r.suffix = e.suffix;
+                    out.add(r);
+                }
+            }
+            Collections.sort(out, (a, b) -> a.title.compareToIgnoreCase(b.title));
+            return out;
+        }
+
         void playAt(int i) {
             if (queue.isEmpty()) return;
             qidx = ((i % queue.size()) + queue.size()) % queue.size();
-            Subsonic.Row r = queue.get(qidx);
+            final Subsonic.Row r = queue.get(qidx);
             curTitle = r.title;
             curArtist = r.artist;
             curAlbum = r.album;
@@ -225,12 +397,68 @@ public final class PodView extends View {
             art = curCover == null ? null : artCache.get(curCover);
             if (art == null && curCover != null) loadArt(curCover);
             prepared = false;
+            final long token = ++playToken;
             syncSession();
-            try {
-                mp.reset();
-                mp.setDataSource(appCtx, Uri.parse(api.streamUrl(r.id)));
-                mp.prepareAsync();
-            } catch (Exception e) { prepared = false; }
+            try { mp.reset(); } catch (Exception ignored) { }
+            final File cached = cacheFile(r.id, r.suffix);
+            if (cached.isFile() && cached.length() > 0) {
+                synchronized (this) { touchLocked(r.id); }
+                try {
+                    mp.setDataSource(cached.getPath());
+                    mp.prepareAsync();
+                } catch (Exception e) {
+                    synchronized (this) {
+                        index.remove(r.id);
+                        saveIndexLocked();
+                    }
+                    cached.delete();
+                    try {
+                        mp.reset();
+                        mp.setDataSource(appCtx, Uri.parse(api.streamUrl(r.id)));
+                        mp.prepareAsync();
+                    } catch (Exception e2) { prepared = false; }
+                }
+                notifyChanged();
+                return;
+            }
+            final Subsonic apiRef = api;
+            pool.execute(() -> {
+                boolean ok = false;
+                try {
+                    apiRef.download(r.id, cached);
+                    ok = cached.isFile() && cached.length() > 0;
+                } catch (Exception e) {
+                    ok = false;
+                }
+                if (ok) {
+                    synchronized (this) {
+                        CacheEntry ce = new CacheEntry();
+                        ce.id = r.id;
+                        ce.title = r.title;
+                        ce.artist = r.artist;
+                        ce.album = r.album;
+                        ce.cover = r.cover;
+                        ce.suffix = r.suffix;
+                        ce.size = cached.length();
+                        ce.lastUsed = System.currentTimeMillis();
+                        index.put(ce.id, ce);
+                        evictLocked(ce.id);
+                        saveIndexLocked();
+                    }
+                } else {
+                    cached.delete();
+                }
+                final boolean downloaded = ok;
+                ui.post(() -> {
+                    if (token != playToken) return;
+                    try {
+                        mp.reset();
+                        if (downloaded) mp.setDataSource(cached.getPath());
+                        else mp.setDataSource(appCtx, Uri.parse(apiRef.streamUrl(r.id)));
+                        mp.prepareAsync();
+                    } catch (Exception e) { prepared = false; notifyChanged(); }
+                });
+            });
             notifyChanged();
         }
 
@@ -319,6 +547,7 @@ public final class PodView extends View {
         root.rows.add(new Subsonic.Row("playlists", "Playlists", null, null));
         root.rows.add(new Subsonic.Row("shuffle", "Shuffle Songs", null, null));
         root.rows.add(new Subsonic.Row("nowplaying", "Now Playing", null, null));
+        root.rows.add(new Subsonic.Row("downloaded", "Downloaded", null, null));
         root.rows.add(new Subsonic.Row("settings", "Settings", null, null));
         return root;
     }
@@ -651,6 +880,14 @@ public final class PodView extends View {
         invalidate();
     }
 
+    private void openDownloaded() {
+        Screen s = new Screen("downloaded", "Downloaded");
+        s.rows = E.downloadedRows();
+        if (s.rows.isEmpty()) s.err = "No downloaded songs";
+        stack.add(s);
+        invalidate();
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
         double dx = e.getX() - wcx, dy = e.getY() - wcy;
         double dist = Math.hypot(dx, dy);
@@ -779,6 +1016,7 @@ public final class PodView extends View {
                 } else if ("playlists".equals(r.id)) openPlaylists();
                 else if ("shuffle".equals(r.id)) openShuffle();
                 else if ("nowplaying".equals(r.id)) openNowPlaying();
+                else if ("downloaded".equals(r.id)) openDownloaded();
                 else if ("settings".equals(r.id)) openSettings();
                 break;
             case "music":
@@ -799,6 +1037,7 @@ public final class PodView extends View {
             case "album":
             case "songs":
             case "playlist":
+            case "downloaded":
                 playFrom(s, s.sel);
                 break;
             case "settings":
@@ -821,6 +1060,7 @@ public final class PodView extends View {
         s.rows.add(new Subsonic.Row("click", "Click sound", clickSound ? "On" : "Off", null));
         s.rows.add(new Subsonic.Row("scroll", "Scroll speed", cap(scrollSpeed), null));
         s.rows.add(new Subsonic.Row("sleep", "Sleep timer", sleepLabel(), null));
+        s.rows.add(new Subsonic.Row("cache", "Cache limit", cacheCapLabel(), null));
         s.rows.add(new Subsonic.Row("server", "Server…", null, null));
         s.rows.add(new Subsonic.Row("reload", "Reload library", null, null));
         s.rows.add(new Subsonic.Row("android", "Android settings", null, null));
@@ -836,6 +1076,11 @@ public final class PodView extends View {
         if (E.sleepEndsAt <= 0) return "Off";
         long left = Math.max(0L, E.sleepEndsAt - SystemClock.elapsedRealtime());
         return Subsonic.fmt((int) ((left + 999L) / 1000L));
+    }
+
+    private String cacheCapLabel() {
+        int gb = getContext().getSharedPreferences("pod", Context.MODE_PRIVATE).getInt("cacheGb", 2);
+        return gb + " GB";
     }
 
     private void handleSetting(Screen s, String id) {
@@ -863,6 +1108,12 @@ public final class PodView extends View {
                 else E.sleepMinutes = 0;
                 E.sleepEndsAt = E.sleepMinutes == 0 ? 0
                         : SystemClock.elapsedRealtime() + E.sleepMinutes * 60000L;
+                break;
+            case "cache":
+                int gb = getContext().getSharedPreferences("pod", Context.MODE_PRIVATE).getInt("cacheGb", 2);
+                gb = gb == 2 ? 4 : gb == 4 ? 8 : gb == 8 ? 1 : 2;
+                sp.edit().putInt("cacheGb", gb).apply();
+                E.pool.execute(E::evictCache);
                 break;
             case "server":
                 if (getContext() instanceof MainActivity) ((MainActivity) getContext()).showSetup();
