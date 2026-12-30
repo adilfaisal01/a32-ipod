@@ -2,9 +2,9 @@
 
 Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone down to bare essentials, then make a custom **click-wheel app** the home screen and stream from your own Navidrome / Subsonic library.
 
-| Menu | Now Playing | Lock screen |
-|---|---|---|
-| ![menu](screenshots/menu.jpg) | ![now playing](screenshots/now-playing.jpg) | ![lock screen](screenshots/lock-screen.jpg) |
+| Menu | Now Playing | Cover Flow | Lock screen |
+|---|---|---|---|
+| ![menu](screenshots/menu.jpg) | ![now playing](screenshots/now-playing.jpg) | ![cover flow](screenshots/cover-flow.jpg) | ![lock screen](screenshots/lock-screen.jpg) |
 
 **New here? → [ONBOARDING.md](ONBOARDING.md) — step-by-step setup with pictures.**
 
@@ -18,6 +18,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Seek** — tap or drag the progress bar on Now Playing to jump anywhere in the track; or hold the centre button and turn the wheel to seek ±5 s per detent.
 - **Up Next** — tap the **N of M ›** pill at the top of Now Playing to see the upcoming queue; tap a row to jump to it.
 - **Playback modes** — tap **Shuffle** and **Repeat** pills at the top of Now Playing: shuffle reorders the queue (and restores album order when switched off); repeat cycles Off → All → One. A finished track restarts on play.
+- **Cover Flow** — pure-Canvas 3D carousel of every album: rotate the wheel to flip through covers, centre opens that album's songs.
 - **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming.
 - **Offline cache** — each played track is downloaded to `Android/data/com.adil.pod/files/cache` and played from there; a **Downloaded** list on the root menu plays them offline. LRU budget set in Settings (default 2 GB).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
@@ -42,6 +43,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 | Tap / drag the progress bar on Now Playing | seek within the track |
 | Hold centre on Now Playing, then turn the wheel (one finger slides out / two fingers) | seek ±5 s per detent |
 | Tap the **N of M ›** pill on Now Playing | open the **Up Next** queue; tap a row to jump |
+| Cover Flow: rotate the wheel / tap centre | flip through album art / open that album's songs |
 | Tap **Shuffle** / **Repeat** pills on Now Playing | toggle shuffle / cycle repeat Off → All → One |
 
 Rotation step is 0.20 rad by default (≈ 11.5°, about 70 px of arc; Slow 0.32 / Fast 0.12 in Settings) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).

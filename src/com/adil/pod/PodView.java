@@ -14,8 +14,10 @@ import android.media.session.PlaybackState;
 import android.os.SystemClock;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Camera;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -96,6 +98,7 @@ public final class PodView extends View {
             @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > 12; }
         }
         final Map<String, Bitmap> artCache = new ArtCache();
+        final java.util.Set<String> artPending = new java.util.HashSet<>();
 
         Context appCtx;
         Subsonic api;
@@ -621,18 +624,26 @@ public final class PodView extends View {
         }
 
         void loadArt(final String coverId) {
+            if (coverId == null || artCache.containsKey(coverId) || artPending.contains(coverId)) return;
+            artPending.add(coverId);
             pool.execute(() -> {
+                Bitmap b = null;
                 try {
                     HttpURLConnection c = (HttpURLConnection) URI.create(api.coverUrl(coverId, 512)).toURL().openConnection();
                     c.setConnectTimeout(8000); c.setReadTimeout(15000);
                     InputStream in = c.getInputStream();
-                    final Bitmap b = BitmapFactory.decodeStream(in);
+                    b = BitmapFactory.decodeStream(in);
                     in.close();
-                    if (b != null) ui.post(() -> {
-                        artCache.put(coverId, b);
-                        if (coverId.equals(curCover)) { art = b; notifyChanged(); syncSession(); }
-                    });
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) { }
+                final Bitmap fb = b;
+                ui.post(() -> {
+                    artPending.remove(coverId);
+                    if (fb != null) {
+                        artCache.put(coverId, fb);
+                        if (coverId.equals(curCover)) { art = fb; syncSession(); }
+                        notifyChanged();
+                    }
+                });
             });
         }
 
@@ -839,6 +850,9 @@ public final class PodView extends View {
             case "playlist":
                 load(s, () -> s.rows = api.playlistSongs(s.ctx));
                 break;
+            case "coverflow":
+                load(s, () -> s.rows = api.allAlbums());
+                break;
             case "upnext":
                 if (E.qidx >= 0) {
                     for (int i = E.qidx + 1; i < E.queue.size(); i++) s.rows.add(E.queue.get(i));
@@ -862,6 +876,7 @@ public final class PodView extends View {
     private Screen rootScreen() {
         Screen root = new Screen("root", "iPod");
         root.rows.add(new Subsonic.Row("music", "Music", null, null));
+        root.rows.add(new Subsonic.Row("coverflow", "Cover Flow", null, null));
         root.rows.add(new Subsonic.Row("playlists", "Playlists", null, null));
         root.rows.add(new Subsonic.Row("shuffle", "Shuffle Songs", null, null));
         root.rows.add(new Subsonic.Row("nowplaying", "Now Playing", null, null));
@@ -930,9 +945,110 @@ public final class PodView extends View {
 
         Screen s = top();
         if ("nowplaying".equals(s.kind)) { drawNowPlaying(c); }
+        else if ("coverflow".equals(s.kind)) { drawNowPlayingStrip(c); drawCoverFlow(c); }
         else { drawNowPlayingStrip(c); drawList(c, s); drawLetterBubble(c); }
 
         drawWheel(c);
+    }
+
+    private void drawCoverFlow(Canvas c) {
+        Screen s = top();
+        float w = scrR - scrL;
+        float mid = (scrL + scrR) / 2f;
+        float contentTop = scrT;
+
+        p.setStyle(Paint.Style.FILL);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setTextSize(17 * d);
+        p.setColor(0xFF111111);
+        p.setTextAlign(Paint.Align.CENTER);
+        c.drawText("Cover Flow", mid, contentTop + 30 * d, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.5f * d);
+        p.setColor(0xFFBBBBBB);
+        c.drawLine(scrL, contentTop + 38 * d, scrR, contentTop + 38 * d, p);
+
+        if (s.loading) {
+            p.setStyle(Paint.Style.FILL);
+            p.setTypeface(Typeface.DEFAULT); p.setTextSize(15 * d); p.setColor(0xFF666666);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("Loading…", mid, (contentTop + stripTop) / 2f, p);
+            return;
+        }
+        if (s.err != null) {
+            p.setStyle(Paint.Style.FILL);
+            p.setTypeface(Typeface.DEFAULT); p.setTextSize(13 * d); p.setColor(0xFFAA2222);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText(fit(s.err, w - 20 * d), mid, (contentTop + stripTop) / 2f, p);
+            return;
+        }
+        int n = s.rows.size();
+        if (n == 0) return;
+        s.sel = Math.max(0, Math.min(n - 1, s.sel));
+        float listTop = contentTop + 42 * d;
+        float availH = stripTop - listTop - 10 * d;
+        float card = Math.min(w * 0.42f, availH * 0.72f);
+        float cy = listTop + card / 2f + 6 * d;
+
+        c.save();
+        c.clipRect(scrL + 2 * d, listTop, scrR - 2 * d, stripTop);
+        int[] order = {-2, 2, -1, 1, 0};
+        for (int k : order) drawCoverCard(c, s, s.sel + k, k, mid, cy, card);
+        c.restore();
+
+        Subsonic.Row r = s.rows.get(s.sel);
+        float ty = cy + card / 2f + 28 * d;
+        p.setStyle(Paint.Style.FILL);
+        p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextSize(15 * d);
+        p.setColor(0xFF111111); p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(fit(r.title, w - 30 * d), mid, ty, p);
+        p.setTypeface(Typeface.DEFAULT); p.setTextSize(12 * d); p.setColor(0xFF777777);
+        c.drawText(fit(r.sub == null ? "" : r.sub, w - 30 * d), mid, ty + 18 * d, p);
+        p.setTextSize(11 * d); p.setColor(0xFF999999); p.setTextAlign(Paint.Align.RIGHT);
+        c.drawText((s.sel + 1) + " of " + n, scrR - 12 * d, contentTop + 16 * d, p);
+    }
+
+    private void drawCoverCard(Canvas c, Screen s, int index, int offset, float mid, float cy, float card) {
+        if (index < 0 || index >= s.rows.size()) return;
+        Subsonic.Row r = s.rows.get(index);
+        float scale = offset == 0 ? 1f : (Math.abs(offset) == 1 ? 0.80f : 0.64f);
+        float dx = offset * card * 0.84f;
+        float ang = offset == 0 ? 0f : (offset < 0 ? 26f : -26f) * (Math.abs(offset) == 1 ? 1f : 0.8f);
+        Matrix m = new Matrix();
+        if (ang != 0f) {
+            Camera cam = new Camera();
+            cam.save();
+            cam.rotateY(ang);
+            cam.getMatrix(m);
+            cam.restore();
+        }
+        m.postScale(scale, scale);
+        m.postTranslate(mid + dx, cy);
+        c.save();
+        c.concat(m);
+        float half = card / 2f;
+        RectF rect = new RectF(-half, -half, half, half);
+        Bitmap art = r.cover == null ? null : E.artCache.get(r.cover);
+        p.setStyle(Paint.Style.FILL);
+        if (art == null) {
+            if (r.cover != null) E.loadArt(r.cover);
+            p.setColor(0xFFE6E6E6);
+            c.drawRoundRect(rect, 6 * d, 6 * d, p);
+            p.setColor(0xFF9A9A9A);
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(card * 0.32f);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("♪", 0, card * 0.12f, p);
+        } else {
+            p.setColor(0xFFDDDDDD);
+            c.drawRect(rect, p);
+            c.drawBitmap(art, null, rect, p);
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2 * d);
+        p.setColor(offset == 0 ? 0xFF333333 : 0xFF888888);
+        c.drawRoundRect(rect, 6 * d, 6 * d, p);
+        c.restore();
     }
 
     private static boolean isAlphaList(String kind) {
@@ -1285,6 +1401,13 @@ public final class PodView extends View {
         invalidate();
     }
 
+    private void openCoverFlow() {
+        Screen s = new Screen("coverflow", "Cover Flow");
+        stack.add(s);
+        load(s, () -> s.rows = api.allAlbums());
+        invalidate();
+    }
+
     private void openDownloaded() {
         Screen s = new Screen("downloaded", "Downloaded");
         s.rows = E.downloadedRows();
@@ -1528,7 +1651,8 @@ public final class PodView extends View {
                     m.rows.add(new Subsonic.Row("songs", "Songs", null, null));
                     stack.add(m);
                     invalidate();
-                } else if ("playlists".equals(r.id)) openPlaylists();
+                } else if ("coverflow".equals(r.id)) openCoverFlow();
+                else if ("playlists".equals(r.id)) openPlaylists();
                 else if ("shuffle".equals(r.id)) openShuffle();
                 else if ("nowplaying".equals(r.id)) openNowPlaying();
                 else if ("downloaded".equals(r.id)) openDownloaded();
@@ -1544,6 +1668,9 @@ public final class PodView extends View {
                 break;
             case "albums":
             case "artist":
+                openAlbum(r.id);
+                break;
+            case "coverflow":
                 openAlbum(r.id);
                 break;
             case "playlists":
