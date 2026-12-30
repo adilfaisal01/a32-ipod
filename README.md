@@ -17,7 +17,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Now-playing banner** under the list — current song, artist and a mini progress line; tap it to jump to Now Playing.
 - **Seek** — tap or drag the progress bar on Now Playing to jump anywhere in the track; or hold the centre button and turn the wheel to seek ±5 s per detent.
 - **Up Next** — tap the **N of M ›** pill at the top of Now Playing to see the upcoming queue; tap a row to jump to it.
-- **Playback modes** — tap **Shuffle** and **Repeat** pills at the top of Now Playing: shuffle reorders the queue (and restores album order when switched off); repeat cycles Off → All → One. A finished track restarts on play.
+- **Playback modes** — tap **Shuffle** and **Repeat** pills at the bottom of Now Playing (under the progress bar): shuffle reorders the queue (and restores album order when switched off); repeat cycles Off → All → One. A finished track restarts on play.
 - **Cover Flow** — pure-Canvas 3D carousel of every album: rotate the wheel to flip through covers, centre opens that album's songs.
 - **On-The-Go playlist** — hold the centre button on a song row to append it to **On-The-Go**; hold centre on an album row (Albums, an artist's albums, Cover Flow) to append the whole album. The playlist lives on Navidrome as a normal playlist and appears under **Playlists**.
 - **Star & rate** — on Now Playing tap the star to favourite/unfavourite and the five rating stars to set 1–5 (tap the same star again to clear). Starred songs show ★ in lists; both sync to the server.
@@ -53,7 +53,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 | Cover Flow: rotate the wheel / tap centre | flip through album art / open that album's songs |
 | Hold centre on a song row / album row | add the song / whole album to **On-The-Go** |
 | Tap the star / rating stars under the album name on Now Playing | favourite / un-favourite; set 1–5 rating (same star clears) |
-| Tap **Shuffle** / **Repeat** pills on Now Playing | toggle shuffle / cycle repeat Off → All → One |
+| Tap **Shuffle** / **Repeat** pills at the bottom of Now Playing | toggle shuffle / cycle repeat Off → All → One |
 
 Rotation step is 0.20 rad by default (≈ 11.5°, about 70 px of arc; Slow 0.32 / Fast 0.12 in Settings) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).
 

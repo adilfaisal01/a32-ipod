@@ -4,7 +4,7 @@ All notable changes to Pod are listed here. Versions follow the tags in git
 (`v1.1`, `v1.1.1`, ...) and the `versionName` in `AndroidManifest.xml`;
 `release.sh` increments `versionCode` for every release.
 
-## Unreleased
+## v1.1.15 — 2026-12-30
 
 ### Added
 - GitHub Actions CI: build the APK, run the JVM checks, upload the APK artifact, and attach it to a GitHub Release on `v*` tags.
@@ -15,6 +15,10 @@ All notable changes to Pod are listed here. Versions follow the tags in git
 
 ### Documentation
 - `CHANGELOG.md` seeded with the v1.0–v1.1.14 history.
+
+### Changed
+
+- Moved the Shuffle and Repeat pills on Now Playing to the bottom, under the progress bar, leaving the top for the Up Next count pill.
 
 ## v1.1.14 — 2026-12-30
 

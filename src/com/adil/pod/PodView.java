@@ -1443,9 +1443,9 @@ public final class PodView extends View {
             }
         }
 
-        drawModePill(c, "Shuffle", scrL + 8 * d, pillTop, pillH, E.shuffleOn, false);
+        drawModePill(c, "Shuffle", scrL + 8 * d, barY + 6 * d, 20 * d, E.shuffleOn, false);
         String repLabel = E.repeatMode == 2 ? "Repeat 1" : E.repeatMode == 1 ? "Repeat All" : "Repeat Off";
-        drawModePill(c, repLabel, scrR - 8 * d, pillTop, pillH, E.repeatMode != 0, true);
+        drawModePill(c, repLabel, scrR - 8 * d, barY + 6 * d, 20 * d, E.repeatMode != 0, true);
         if (E.qidx >= 0 && !E.queue.isEmpty()) {
             drawCountPill(c, (E.qidx + 1) + " of " + E.queue.size() + " ›", mid, pillTop, pillH);
         }
@@ -1653,14 +1653,18 @@ public final class PodView extends View {
                 && y >= barY - 22 * d && y <= barY + 18 * d;
     }
 
-    /** Which Now Playing mode pill (1 shuffle, 2 repeat) was hit, 0 if none. */
+    /** Which Now Playing control was hit: 1 shuffle, 2 repeat, 3 Up Next pill, 0 none. */
     private int modeTapAt(float x, float y) {
         if (!"nowplaying".equals(top().kind)) return 0;
-        if (y < scrT - 4 * d || y > scrT + 40 * d) return 0;
         float mid = (scrL + scrR) / 2f;
-        if (x >= scrL && x < mid - 45 * d) return 1;
-        if (x >= mid - 45 * d && x <= mid + 45 * d) return 3;
-        if (x > mid + 45 * d && x <= scrR) return 2;
+        float modeH = 20 * d;
+        float modeTop = barY + 6 * d;
+        if (y >= modeTop - 8 * d && y <= modeTop + modeH + 8 * d) {
+            if (x >= scrL && x < mid - 45 * d) return 1;
+            if (x > mid + 45 * d && x <= scrR) return 2;
+        }
+        if (y >= scrT - 4 * d && y <= scrT + 40 * d
+                && x >= mid - 45 * d && x <= mid + 45 * d) return 3;
         return 0;
     }
 

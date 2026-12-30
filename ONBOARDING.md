@@ -69,7 +69,7 @@ Pick **Music → Artists** and your library loads:
 | Tap / drag the **progress bar** on Now Playing | seek within the track |
 | Hold **centre** on Now Playing, then turn the wheel (slide the finger out or use a second finger) | seek ±5 s per detent |
 | Tap the **N of M ›** pill on Now Playing | open **Up Next**; tap a row to jump there |
-| Tap **Shuffle** / **Repeat** pills at the top of Now Playing | toggle shuffle; cycle repeat Off → All → One |
+| Tap **Shuffle** / **Repeat** pills at the bottom of Now Playing | toggle shuffle; cycle repeat Off → All → One |
 | Hold **centre** on a song row / album row | add the song / whole album to **On-The-Go** (shows under Playlists) |
 | Tap the **star** / five rating stars under the album on Now Playing | favourite / un-favourite; set 1–5 rating (same star clears) |
 
