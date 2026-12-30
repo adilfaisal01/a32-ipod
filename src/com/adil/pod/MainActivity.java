@@ -1,7 +1,10 @@
 // FILE: src/com/adil/pod/MainActivity.java
 package com.adil.pod;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.KeyEvent;
@@ -30,6 +33,12 @@ public class MainActivity extends Activity {
         pod = new PodView(this);
         setContentView(pod);
         pod.start(new Subsonic(cfg[0], cfg[1], cfg[2]));
+
+        // Android 13+: the lock-screen media widget needs the runtime notification permission
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
     }
 
     private PodView pod;
