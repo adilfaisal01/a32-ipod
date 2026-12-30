@@ -1,0 +1,104 @@
+# a32-ipod
+
+Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone down to bare essentials, then make a custom **click-wheel app** the home screen and stream from your own Navidrome / Subsonic library.
+
+| Menu | Now Playing | Lock screen |
+|---|---|---|
+| ![menu](screenshots/menu.jpg) | ![now playing](screenshots/now-playing.jpg) | ![lock screen](screenshots/lock-screen.jpg) |
+
+## Features
+
+- **iPod Classic UI** — a custom-drawn screen and click wheel in one `View`: no XML layouts, no AndroidX, one activity, plain Java (~29 KB APK).
+- **The wheel is the whole interface** — rotate to scroll, centre to select, top = MENU, left/right = previous/next track, bottom = play/pause. A haptic tick per detent.
+- **Volume rocker = a physical scroll wheel** in list screens, and real volume again on Now Playing.
+- **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming (no downloads).
+- **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
+- **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
+- **Music-only device** — HOME + LAUNCHER intent filters; a *Settings* row (and hardware BACK) drops into Android Settings.
+
+## Controls
+
+| Gesture | Action |
+|---|---|
+| Drag along the ring around the wheel (**circular**, not straight) | scroll list / volume on Now Playing |
+| Tap centre button | select / play-pause on Now Playing |
+| Tap top of ring | MENU (back) |
+| Tap right / left of ring | next / previous track |
+| Tap bottom of ring | play / pause |
+| Volume rocker | scroll lists; volume on Now Playing |
+| Hardware BACK | same as MENU |
+
+Rotation step is 0.20 rad (≈ 11.5°, about 70 px of arc) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).
+
+## Build
+
+Needs JDK 17+ and an Android SDK with `platforms;android-34` and `build-tools;35.0.0`:
+
+```bash
+sdkmanager "platforms;android-34" "build-tools;35.0.0"
+export ANDROID_SDK_ROOT=/path/to/android-sdk      # or put the SDK at ./sdk
+./build.sh                                        # → build/pod.apk
+```
+
+`build.sh` runs `aapt2 link` → `javac --release 17` → `d8 --min-api 26` → `zipalign` → `apksigner` with the debug keystore (`~/.android/debug.keystore`, created on first run if missing).
+
+## Install
+
+```bash
+adb install -r build/pod.apk
+adb shell mkdir -p /sdcard/Android/data/com.adil.pod/files
+adb push pod.conf /sdcard/Android/data/com.adil.pod/files/pod.conf    # see pod.conf.example
+adb shell pm grant com.adil.pod android.permission.POST_NOTIFICATIONS  # lock-screen widget
+adb shell cmd package set-home-activity com.adil.pod/.MainActivity     # make Pod the home screen
+```
+
+The package name is `com.adil.pod` — if you want your own, rename the `src/com/adil/pod` directory (e.g. `git mv`) and update `package=`/`android:name` in `AndroidManifest.xml` and the Java `package` lines.
+
+## Config
+
+`pod.conf` is plain `key=value`; it is read from the app's external files dir on first launch and copied into SharedPreferences:
+
+```
+server=http://192.168.1.10:4533
+user=<subsonic user>
+pass=<subsonic password>
+```
+
+Auth is Subsonic salted-MD5 (`t = md5(pass + salt)`) — the password itself is never sent.
+
+## Phone prep (optional)
+
+`debloat/a32_debloat.sh` removes Google services and Samsung bloat with `pm uninstall --user 0` (reversible: `restore <pkg>` or `restore-all`; `list` shows progress). Usage: `A32_SERIAL=<serial> debloat/a32_debloat.sh apply|list|restore-all`.
+
+After GMS is gone, disable the package verifier or `adb install` hangs forever, and pre-confirm immersive mode:
+
+```bash
+adb shell settings put global verifier_verify_adb_installs 0
+adb shell settings put global package_verifier_enable 0
+adb shell settings put secure immersive_mode_confirmations confirmed
+```
+
+## Layout
+
+```
+src/com/adil/pod/MainActivity.java   immersive fullscreen, pod.conf, hardware keys
+src/com/adil/pod/PodView.java        drawn screen + click wheel + navigation + MediaPlayer + MediaSession
+src/com/adil/pod/Subsonic.java       Subsonic REST client (md5 token auth, org.json)
+AndroidManifest.xml
+build.sh                             raw SDK build (no gradle)
+debloat/a32_debloat.sh               reversible de-Google / de-Samsung package list
+pod.conf.example
+screenshots/
+```
+
+## Gotchas learned the hard way
+
+- `build-tools/34.0.0/d8` crashes on any class with an inner class — use **35.0.0+**.
+- Android's `org.json` throws a checked `JSONException` — helpers that touch it need `throws Exception`.
+- `MediaPlayer.setWakeMode` needs the **WAKE_LOCK** permission or `start()` throws `SecurityException`.
+- `launchMode="singleInstance"` — otherwise pressing HOME spawns a new instance and wipes the queue.
+- Without a MediaSession **and** a MediaStyle notification, Android 13 shows no lock-screen media widget.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
