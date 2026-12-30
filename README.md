@@ -30,6 +30,17 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 
 Rotation step is 0.20 rad (≈ 11.5°, about 70 px of arc) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).
 
+## Compatibility
+
+Any **Android 5.0+** phone (minSdk 21). There is no Samsung or A32-specific code in the app: the layout is computed from the view's size and density, so the wheel scales to any screen.
+
+What varies by device:
+
+- **Android 13+** prompts for the notification permission on first launch (the lock-screen media widget needs it); older versions don't need it.
+- **Becoming the home screen**: `adb shell cmd package set-home-activity com.adil.pod/.MainActivity`, or pick Pod + "Always" in the HOME chooser (some OEM skins gate third-party launchers in Settings → Default apps).
+- **Only the debloat script is A32-specific** — its package list is for SM-A325F / One UI 5.1; everything else is stock-API Android.
+- Tested on a Galaxy A32 4G (Android 13 / One UI 5.1). Below 8.0 the notification-channel path is skipped (pre-O builder) — untested there.
+
 ## Build
 
 Needs JDK 17+ and an Android SDK with `platforms;android-34` and `build-tools;35.0.0`:
