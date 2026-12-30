@@ -6,6 +6,8 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 |---|---|---|
 | ![menu](screenshots/menu.jpg) | ![now playing](screenshots/now-playing.jpg) | ![lock screen](screenshots/lock-screen.jpg) |
 
+**New here? → [ONBOARDING.md](ONBOARDING.md) — step-by-step setup with pictures.**
+
 ## Features
 
 - **iPod Classic UI** — a custom-drawn screen and click wheel in one `View`: no XML layouts, no AndroidX, one activity, plain Java (~29 KB APK).
