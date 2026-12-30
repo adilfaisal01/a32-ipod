@@ -86,7 +86,7 @@ public class PodView extends View {
 
     private float d;
     private float scrL, scrT, scrR, scrB;
-    private float stripH, barL, barR, barY;
+    private float stripH, stripTop, barL, barR, barY;
     private float wcx, wcy, wr, winner;
 
     // touch state
@@ -207,6 +207,7 @@ public class PodView extends View {
         scrL = pad; scrR = w - pad; scrT = 26 * d;
         scrB = scrT + (scrR - scrL) * 0.74f;
         stripH = 32 * d;
+        stripTop = scrB - stripH;
         barL = scrL + 26 * d; barR = scrR - 26 * d; barY = scrB - 30 * d;
         float top = scrB + 16 * d;
         float avail = h - top - 16 * d;
@@ -228,11 +229,9 @@ public class PodView extends View {
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.2f * d); p.setColor(0xFF2B2B2B);
         c.drawRect(scrL, scrT, scrR, scrB, p);
 
-        drawNowPlayingStrip(c);
-
         Screen s = top();
-        if ("nowplaying".equals(s.kind)) drawNowPlaying(c);
-        else drawList(c, s);
+        if ("nowplaying".equals(s.kind)) { drawNowPlaying(c); }
+        else { drawNowPlayingStrip(c); drawList(c, s); }
 
         drawWheel(c);
     }
@@ -260,35 +259,35 @@ public class PodView extends View {
         return (scrubbing && scrubPos >= 0) ? scrubPos : positionMs();
     }
 
-    /** Persistent top strip: current song, artist and a mini progress line. */
+    /** Song banner under the list: current song, artist and a mini progress line. */
     private void drawNowPlayingStrip(Canvas c) {
         float x0 = scrL + 28 * d, x1 = scrR - 12 * d;
 
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFFF2F2F2);
-        c.drawRect(scrL, scrT, scrR, scrT + stripH, p);
+        c.drawRect(scrL, stripTop, scrR, scrB, p);
 
         p.setColor(0xFF555555);
         p.setTypeface(Typeface.DEFAULT_BOLD);
         p.setTextSize(14 * d);
         p.setTextAlign(Paint.Align.LEFT);
-        c.drawText("♪", scrL + 10 * d, scrT + 18 * d, p);
+        c.drawText("♪", scrL + 10 * d, stripTop + 18 * d, p);
 
         if (qidx < 0) {
             p.setTypeface(Typeface.DEFAULT);
             p.setTextSize(11 * d);
             p.setColor(0xFF999999);
-            c.drawText("Nothing playing", x0, scrT + 18 * d, p);
+            c.drawText("Nothing playing", x0, stripTop + 18 * d, p);
         } else {
             p.setTypeface(Typeface.DEFAULT_BOLD);
             p.setTextSize(12 * d);
             p.setColor(0xFF111111);
-            c.drawText(fit(curTitle, x1 - x0), x0, scrT + 14 * d, p);
+            c.drawText(fit(curTitle, x1 - x0), x0, stripTop + 14 * d, p);
 
             p.setTypeface(Typeface.DEFAULT);
             p.setTextSize(9.5f * d);
             p.setColor(0xFF777777);
-            c.drawText(fit(curArtist, x1 - x0), x0, scrT + 26 * d, p);
+            c.drawText(fit(curArtist, x1 - x0), x0, stripTop + 26 * d, p);
 
             int dur = durationMs();
             if (dur > 0) {
@@ -296,22 +295,22 @@ public class PodView extends View {
                 float f = Math.min(1f, Math.max(0f, pos / (float) dur));
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0xFFD0D0D0);
-                c.drawRect(x0, scrT + 28.5f * d, x1, scrT + 30.5f * d, p);
+                c.drawRect(x0, stripTop + 28.5f * d, x1, stripTop + 30.5f * d, p);
                 p.setColor(0xFF222222);
-                c.drawRect(x0, scrT + 28.5f * d, x0 + (x1 - x0) * f, scrT + 30.5f * d, p);
+                c.drawRect(x0, stripTop + 28.5f * d, x0 + (x1 - x0) * f, stripTop + 30.5f * d, p);
             }
         }
 
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(1.5f * d);
         p.setColor(0xFFBBBBBB);
-        c.drawLine(scrL, scrT + stripH, scrR, scrT + stripH, p);
+        c.drawLine(scrL, stripTop, scrR, stripTop, p);
     }
 
     private void drawList(Canvas c, Screen s) {
         float x0 = scrL + 10 * d, x1 = scrR - 10 * d;
         float mid = (scrL + scrR) / 2f;
-        float contentTop = scrT + stripH;
+        float contentTop = scrT;
 
         p.setStyle(Paint.Style.FILL);
         p.setTypeface(Typeface.DEFAULT_BOLD);
@@ -323,18 +322,18 @@ public class PodView extends View {
         c.drawLine(scrL, contentTop + 38 * d, scrR, contentTop + 38 * d, p);
 
         float listTop = contentTop + 42 * d;
-        float rowH = (scrB - listTop - 4 * d) / 6f;
+        float rowH = (stripTop - listTop - 4 * d) / 6f;
 
         if (s.loading) {
             p.setTypeface(Typeface.DEFAULT); p.setTextSize(15 * d); p.setColor(0xFF666666);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText("Loading…", mid, (contentTop + scrB) / 2f, p);
+            c.drawText("Loading…", mid, (contentTop + stripTop) / 2f, p);
             return;
         }
         if (s.err != null) {
             p.setTypeface(Typeface.DEFAULT); p.setTextSize(13 * d); p.setColor(0xFFAA2222);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText(fit(s.err, scrR - scrL - 20 * d), mid, (contentTop + scrB) / 2f, p);
+            c.drawText(fit(s.err, scrR - scrL - 20 * d), mid, (contentTop + stripTop) / 2f, p);
             return;
         }
         int n = s.rows.size();
@@ -367,9 +366,9 @@ public class PodView extends View {
     private void drawNowPlaying(Canvas c) {
         float w = scrR - scrL;
         float mid = (scrL + scrR) / 2f;
-        float contentTop = scrT + stripH;
-        float artS = Math.min(w - 56 * d, Math.max(40 * d, scrB - contentTop - 132 * d));
-        float ax = mid - artS / 2f, ay = contentTop + 10 * d;
+        float contentTop = scrT;
+        float artS = Math.min(w - 56 * d, (scrB - contentTop) * 0.56f);
+        float ax = mid - artS / 2f, ay = contentTop + 12 * d;
 
         if (art != null) {
             p.setStyle(Paint.Style.FILL);
@@ -472,10 +471,10 @@ public class PodView extends View {
     }
 
     // ---------------- touch ----------------
-    /** Tap target for the strip; generous vertically because fingers drift on release. */
+    /** Tap target for the bottom banner; generous vertically because fingers drift on release. */
     private boolean inStrip(float x, float y) {
         return x >= scrL && x <= scrR
-                && y >= scrT - 18 * d && y <= scrT + stripH + 10 * d;
+                && y >= stripTop - 10 * d && y <= scrB + 8 * d;
     }
 
     private boolean inSeekBar(float x, float y) {
@@ -522,7 +521,7 @@ public class PodView extends View {
         double dist = Math.hypot(dx, dy);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                stripTap = inStrip(e.getX(), e.getY());
+                stripTap = !"nowplaying".equals(top().kind) && inStrip(e.getX(), e.getY());
                 if (stripTap) { wheelDown = centerDown = false; return true; }
                 if ("nowplaying".equals(top().kind) && qidx >= 0 && inSeekBar(e.getX(), e.getY())) {
                     scrubbing = true;

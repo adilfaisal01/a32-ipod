@@ -65,14 +65,14 @@ Pick **Music → Artists** and your library loads:
 | Tap the **bottom** of the ring | play / pause |
 | **Volume rocker** (side buttons) | scroll lists; real volume on Now Playing |
 | **Back** gesture / button | same as MENU |
-| Tap the **top strip** (song title) | open Now Playing from any screen |
+| Tap the **playing-song banner** under a list | open Now Playing |
 | Tap / drag the **progress bar** on Now Playing | seek within the track |
 
 The wheel has to be **rotated** — drag your finger in a circular arc along the ring, not straight across it. It ticks (haptics) once per row, like the real thing.
 
 ## 6. Music keeps playing
 
-Now Playing fills the screen with album art and a progress bar (tap or drag the bar to seek). A slim strip at the top of every screen shows the current song, artist and a mini progress line — tap it to jump back to Now Playing:
+Now Playing fills the screen with album art and a progress bar (tap or drag the bar to seek). On list screens a strip under the list shows the current song, artist and a mini progress line — tap it to jump back to Now Playing:
 
 ![Now Playing: album art, title, progress](screenshots/onboarding/6-nowplaying.jpg)
 
