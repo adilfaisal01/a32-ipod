@@ -1,9 +1,16 @@
-// FILE: src/com/adil/pod/PodView.java
+// FILE: ipodapp/src/com/adil/pod/PodView.java  (~430 lines)
 // The whole iPod Classic experience: a custom-drawn screen + click wheel.
 package com.adil.pod;
 
 import android.content.Context;
 import android.content.Intent;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.SystemClock;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -71,6 +78,11 @@ public class PodView extends View {
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    private MediaSession session;
+    private NotificationManager nm;
+    private long lastSync;
+    private static final String CH = "pod";
+
     private float d;
     private float scrL, scrT, scrR, scrB;
     private float wcx, wcy, wr, winner;
@@ -88,7 +100,7 @@ public class PodView extends View {
         mp.setOnPreparedListener(m -> {
             prepared = true;
             try { m.start(); } catch (Exception e) { prepared = false; }
-            invalidate();
+            invalidate(); syncSession();
         });
         mp.setOnCompletionListener(m -> {
             if (qidx + 1 < queue.size()) playAt(qidx + 1);
@@ -100,6 +112,7 @@ public class PodView extends View {
 
     public void start(Subsonic api) {
         this.api = api;
+        setupSession();
         Screen root = new Screen("root", "iPod");
         root.rows.add(new Subsonic.Row("music", "Music", null, null));
         root.rows.add(new Subsonic.Row("playlists", "Playlists", null, null));
@@ -108,6 +121,71 @@ public class PodView extends View {
         root.rows.add(new Subsonic.Row("settings", "Settings", null, null));
         stack.add(root);
         invalidate();
+    }
+
+    private void setupSession() {
+        Context ctx = getContext();
+        nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            NotificationChannel c = new NotificationChannel(CH, "Playback", NotificationManager.IMPORTANCE_LOW);
+            c.setShowBadge(false);
+            nm.createNotificationChannel(c);
+        }
+        session = new MediaSession(ctx, "Pod");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { sessionPlay(); }
+            @Override public void onPause() { sessionPause(); }
+            @Override public void onSkipToNext() { skip(1); }
+            @Override public void onSkipToPrevious() { skip(-1); }
+        });
+        session.setActive(true);
+    }
+
+    private void sessionPlay() {
+        try { if (!mp.isPlaying() && prepared) mp.start(); } catch (Exception ignored) { }
+        invalidate(); syncSession();
+    }
+
+    private void sessionPause() {
+        try { if (mp.isPlaying()) mp.pause(); } catch (Exception ignored) { }
+        invalidate(); syncSession();
+    }
+
+    private void syncSession() {
+        if (session == null) return;
+        lastSync = SystemClock.uptimeMillis();
+        boolean playing = false;
+        try { playing = mp.isPlaying(); } catch (Exception ignored) { }
+        int dur = 0, pos = 0;
+        try { dur = mp.getDuration(); pos = mp.getCurrentPosition(); } catch (Exception ignored) { }
+        if (dur < 0) dur = 0; if (pos < 0) pos = 0;
+        MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, curTitle == null ? "" : curTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, curArtist == null ? "" : curArtist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, curAlbum == null ? "" : curAlbum)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
+        if (art != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+        session.setMetadata(mb.build());
+        int state = playing ? PlaybackState.STATE_PLAYING
+                : (prepared ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED);
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
+                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                .setState(state, pos, 1f).build());
+        if (nm != null && qidx >= 0) {
+            try {
+                Notification n = new Notification.Builder(getContext(), CH)
+                        .setSmallIcon(android.R.drawable.ic_media_play)
+                        .setContentTitle(curTitle)
+                        .setContentText(curArtist)
+                        .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()))
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
+                        .setOngoing(playing)
+                        .build();
+                nm.notify(1, n);
+            } catch (Exception ignored) { }
+        }
     }
 
     private Screen top() { return stack.get(stack.size() - 1); }
@@ -525,6 +603,7 @@ public class PodView extends View {
         art = curCover == null ? null : artCache.get(curCover);
         if (art == null && curCover != null) loadArt(curCover);
         prepared = false;
+        syncSession();
         try {
             mp.reset();
             mp.setDataSource(getContext(), Uri.parse(api.streamUrl(r.id)));
@@ -543,7 +622,7 @@ public class PodView extends View {
                 in.close();
                 if (b != null) ui.post(() -> {
                     artCache.put(coverId, b);
-                    if (coverId.equals(curCover)) { art = b; invalidate(); }
+                    if (coverId.equals(curCover)) { art = b; invalidate(); syncSession(); }
                 });
             } catch (Exception ignored) {}
         });
@@ -563,13 +642,17 @@ public class PodView extends View {
             if (mp.isPlaying()) mp.pause();
             else if (prepared) mp.start();
         } catch (Exception ignored) { }
-        invalidate();
+        invalidate(); syncSession();
     }
 
     // ---------------- ticker ----------------
     private class Ticker implements Runnable {
         @Override public void run() {
-            if (isAttachedToWindow()) { invalidate(); ui.postDelayed(this, 500); }
+            if (isAttachedToWindow()) {
+                invalidate();
+                if (qidx >= 0 && SystemClock.uptimeMillis() - lastSync > 1000) syncSession();
+                ui.postDelayed(this, 500);
+            }
         }
     }
     private final Runnable ticker = new Ticker();
