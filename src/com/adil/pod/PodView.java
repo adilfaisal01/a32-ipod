@@ -82,8 +82,12 @@ public final class PodView extends View {
         final Handler ui = new Handler(Looper.getMainLooper());
 
         List<Subsonic.Row> queue = new ArrayList<>();
+        List<Subsonic.Row> baseQueue = new ArrayList<>();
         int qidx = -1;
         boolean prepared = false;
+        boolean ended = false;
+        boolean shuffleOn = false;
+        int repeatMode = 0;   // 0 off, 1 all, 2 one
         String curTitle = "", curArtist = "", curAlbum = "", curCover = null;
         Bitmap art;
         private static class ArtCache extends LinkedHashMap<String, Bitmap> {
@@ -123,13 +127,11 @@ public final class PodView extends View {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             mp.setOnPreparedListener(m -> {
                 prepared = true;
+                ended = false;
                 try { m.start(); } catch (Exception e) { prepared = false; }
                 notifyChanged(); syncSession();
             });
-            mp.setOnCompletionListener(m -> {
-                if (qidx + 1 < queue.size()) playAt(qidx + 1);
-                else { prepared = false; notifyChanged(); }
-            });
+            mp.setOnCompletionListener(m -> onTrackCompleted());
             mp.setOnErrorListener((m, what, extra) -> { prepared = false; notifyChanged(); return true; });
             mp.setOnSeekCompleteListener(m -> { notifyChanged(); syncSession(); });
             try { mp.setWakeMode(appCtx, android.os.PowerManager.PARTIAL_WAKE_LOCK); } catch (Exception ignored) { }
@@ -229,8 +231,68 @@ public final class PodView extends View {
         }
 
         void playFrom(List<Subsonic.Row> rows, int i) {
-            queue = new ArrayList<>(rows);
-            playAt(i);
+            baseQueue = new ArrayList<>(rows);
+            if (shuffleOn && !rows.isEmpty()) {
+                Subsonic.Row first = rows.get(((i % rows.size()) + rows.size()) % rows.size());
+                queue = shuffledWithFirst(rows, first);
+                playAt(0);
+            } else {
+                queue = new ArrayList<>(rows);
+                playAt(i);
+            }
+        }
+
+        private List<Subsonic.Row> shuffledWithFirst(List<Subsonic.Row> rows, Subsonic.Row first) {
+            List<Subsonic.Row> rest = new ArrayList<>(rows);
+            rest.remove(first);
+            Collections.shuffle(rest);
+            List<Subsonic.Row> out = new ArrayList<>(rows.size());
+            out.add(first);
+            out.addAll(rest);
+            return out;
+        }
+
+        void toggleShuffle() {
+            shuffleOn = !shuffleOn;
+            if (queue.isEmpty()) return;
+            Subsonic.Row cur = (qidx >= 0 && qidx < queue.size()) ? queue.get(qidx) : null;
+            List<Subsonic.Row> base = baseQueue.isEmpty() ? queue : baseQueue;
+            if (shuffleOn) {
+                List<Subsonic.Row> rest = new ArrayList<>(base);
+                if (cur != null) rest.remove(cur);
+                Collections.shuffle(rest);
+                List<Subsonic.Row> out = new ArrayList<>(base.size());
+                if (cur != null) {
+                    out.add(cur);
+                    qidx = 0;
+                }
+                out.addAll(rest);
+                queue = out;
+            } else {
+                queue = new ArrayList<>(base);
+                if (cur != null) {
+                    int idx = -1;
+                    for (int k = 0; k < queue.size(); k++) {
+                        if (queue.get(k).id.equals(cur.id)) { idx = k; break; }
+                    }
+                    qidx = idx >= 0 ? idx : 0;
+                }
+            }
+        }
+
+        void cycleRepeat() {
+            repeatMode = (repeatMode + 1) % 3;
+        }
+
+        private void onTrackCompleted() {
+            if (queue.isEmpty()) { prepared = false; notifyChanged(); return; }
+            if (repeatMode == 2 && qidx >= 0 && qidx < queue.size()) { playAt(qidx); return; }
+            if (qidx + 1 < queue.size()) { playAt(qidx + 1); return; }
+            if (repeatMode == 1) { playAt(0); return; }
+            ended = true;
+            prepared = false;
+            syncSession();
+            notifyChanged();
         }
 
         // ---------------- offline cache (LRU) ----------------
@@ -397,6 +459,7 @@ public final class PodView extends View {
             art = curCover == null ? null : artCache.get(curCover);
             if (art == null && curCover != null) loadArt(curCover);
             prepared = false;
+            ended = false;
             final long token = ++playToken;
             syncSession();
             try { mp.reset(); } catch (Exception ignored) { }
@@ -481,13 +544,18 @@ public final class PodView extends View {
         void skip(int dir) {
             if (queue.isEmpty()) return;
             int next = qidx + dir;
-            if (next < 0) next = 0;
-            if (next >= queue.size()) next = queue.size() - 1;
+            if (repeatMode == 1) {
+                next = ((next % queue.size()) + queue.size()) % queue.size();
+            } else {
+                if (next < 0) next = 0;
+                if (next >= queue.size()) next = queue.size() - 1;
+            }
             if (next != qidx) playAt(next);
         }
 
         void toggle() {
             if (qidx < 0) return;
+            if (!prepared && ended) { ended = false; playAt(qidx); return; }
             try {
                 if (mp.isPlaying()) mp.pause();
                 else if (prepared) mp.start();
@@ -518,6 +586,7 @@ public final class PodView extends View {
 
     // touch state
     private boolean wheelDown, centerDown, rotated, stripTap, scrubbing;
+    private int modeTap;
     private int scrubPos = -1;
     private long lastScrubSeek;
     private double lastAng, accum;
@@ -741,6 +810,7 @@ public final class PodView extends View {
         float w = scrR - scrL;
         float mid = (scrL + scrR) / 2f;
         float contentTop = scrT;
+        float pillTop = contentTop + 6 * d, pillH = 22 * d;
         float artS = Math.min(w - 56 * d, (scrB - contentTop) * 0.56f);
         float ax = mid - artS / 2f, ay = contentTop + 12 * d;
 
@@ -764,9 +834,11 @@ public final class PodView extends View {
         p.setTextSize(12 * d); p.setColor(0xFF777777);
         c.drawText(fit(E.curAlbum, w - 24 * d), mid, ty + 40 * d, p);
 
+        drawModePill(c, "Shuffle", scrL + 8 * d, pillTop, pillH, E.shuffleOn, false);
+        String repLabel = E.repeatMode == 2 ? "Repeat 1" : E.repeatMode == 1 ? "Repeat All" : "Repeat Off";
+        drawModePill(c, repLabel, scrR - 8 * d, pillTop, pillH, E.repeatMode != 0, true);
         if (E.qidx >= 0 && !E.queue.isEmpty()) {
-            p.setTextSize(11 * d); p.setColor(0xFF777777); p.setTextAlign(Paint.Align.RIGHT);
-            c.drawText((E.qidx + 1) + " of " + E.queue.size(), scrR - 12 * d, contentTop + 16 * d, p);
+            drawCountPill(c, (E.qidx + 1) + " of " + E.queue.size(), mid, pillTop, pillH);
         }
 
         int dur = durationMs();
@@ -784,6 +856,42 @@ public final class PodView extends View {
         p.setTextAlign(Paint.Align.LEFT); c.drawText(Subsonic.fmt(pos / 1000), barL, barY - 8 * d, p);
         p.setTextAlign(Paint.Align.RIGHT);
         c.drawText("-" + Subsonic.fmt(Math.max(0, dur - pos) / 1000), barR, barY - 8 * d, p);
+    }
+
+    private void drawModePill(Canvas c, String label, float edgeX, float top, float h,
+                              boolean active, boolean right) {
+        p.setStyle(Paint.Style.FILL);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setTextSize(10.5f * d);
+        float tw = p.measureText(label);
+        float pillW = tw + 14 * d;
+        float left = right ? edgeX - pillW : edgeX;
+        RectF r = new RectF(left, top, left + pillW, top + h);
+        p.setColor(active ? 0xFF141414 : 0xFFE9E9E9);
+        c.drawRoundRect(r, h / 2f, h / 2f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.2f * d);
+        p.setColor(active ? 0xFF141414 : 0xFF9A9A9A);
+        c.drawRoundRect(r, h / 2f, h / 2f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(active ? 0xFFFFFFFF : 0xFF666666);
+        p.setTextAlign(Paint.Align.CENTER);
+        float baseY = top + h / 2f - (p.descent() + p.ascent()) / 2f;
+        c.drawText(label, left + pillW / 2f, baseY, p);
+    }
+
+    private void drawCountPill(Canvas c, String label, float mid, float top, float h) {
+        p.setStyle(Paint.Style.FILL);
+        p.setTypeface(Typeface.DEFAULT);
+        p.setTextSize(11 * d);
+        float tw = p.measureText(label);
+        float pw = tw + 14 * d;
+        RectF r = new RectF(mid - pw / 2f, top, mid + pw / 2f, top + h);
+        p.setColor(0xFFE9E9E9);
+        c.drawRoundRect(r, h / 2f, h / 2f, p);
+        p.setColor(0xFF666666);
+        p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(label, mid, top + h / 2f - (p.descent() + p.ascent()) / 2f, p);
     }
 
     private void drawWheel(Canvas c) {
@@ -856,6 +964,16 @@ public final class PodView extends View {
                 && y >= barY - 22 * d && y <= barY + 18 * d;
     }
 
+    /** Which Now Playing mode pill (1 shuffle, 2 repeat) was hit, 0 if none. */
+    private int modeTapAt(float x, float y) {
+        if (!"nowplaying".equals(top().kind)) return 0;
+        if (y < scrT - 4 * d || y > scrT + 40 * d) return 0;
+        float mid = (scrL + scrR) / 2f;
+        if (x >= scrL && x < mid - 40 * d) return 1;
+        if (x > mid + 40 * d && x <= scrR) return 2;
+        return 0;
+    }
+
     /** Move the progress bar to the finger and (throttled) seek the player. */
     private void scrubAt(float x) {
         int dur = durationMs();
@@ -893,6 +1011,8 @@ public final class PodView extends View {
         double dist = Math.hypot(dx, dy);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                modeTap = modeTapAt(e.getX(), e.getY());
+                if (modeTap != 0) { wheelDown = centerDown = false; return true; }
                 stripTap = !"nowplaying".equals(top().kind) && inStrip(e.getX(), e.getY());
                 if (stripTap) { wheelDown = centerDown = false; return true; }
                 if ("nowplaying".equals(top().kind) && E.qidx >= 0 && inSeekBar(e.getX(), e.getY())) {
@@ -926,6 +1046,15 @@ public final class PodView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                if (modeTap != 0) {
+                    int m = modeTap;
+                    modeTap = 0;
+                    feedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    if (m == 1) E.toggleShuffle();
+                    else E.cycleRepeat();
+                    invalidate();
+                    return true;
+                }
                 if (scrubbing) {
                     scrubAt(e.getX());
                     scrubbing = false;
@@ -949,6 +1078,7 @@ public final class PodView extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 wheelDown = centerDown = stripTap = false;
+                modeTap = 0;
                 scrubbing = false;
                 scrubPos = -1;
                 return true;

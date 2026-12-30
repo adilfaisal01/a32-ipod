@@ -15,6 +15,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Volume rocker = a physical scroll wheel** in list screens, and real volume again on Now Playing.
 - **Now-playing banner** under the list — current song, artist and a mini progress line; tap it to jump to Now Playing.
 - **Seek** — tap or drag the progress bar on Now Playing to jump anywhere in the track.
+- **Playback modes** — tap **Shuffle** and **Repeat** pills at the top of Now Playing: shuffle reorders the queue (and restores album order when switched off); repeat cycles Off → All → One. A finished track restarts on play.
 - **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming.
 - **Offline cache** — each played track is downloaded to `Android/data/com.adil.pod/files/cache` and played from there; a **Downloaded** list on the root menu plays them offline. LRU budget set in Settings (default 2 GB).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
@@ -35,8 +36,9 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 | Hardware BACK | same as MENU |
 | Tap the playing-song banner under a list | open Now Playing |
 | Tap / drag the progress bar on Now Playing | seek within the track |
+| Tap **Shuffle** / **Repeat** pills on Now Playing | toggle shuffle / cycle repeat Off → All → One |
 
-Rotation step is 0.20 rad (≈ 11.5°, about 70 px of arc) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).
+Rotation step is 0.20 rad by default (≈ 11.5°, about 70 px of arc; Slow 0.32 / Fast 0.12 in Settings) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).
 
 ## Compatibility
 
