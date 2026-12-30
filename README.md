@@ -51,29 +51,37 @@ export ANDROID_SDK_ROOT=/path/to/android-sdk      # or put the SDK at ./sdk
 ./build.sh                                        # → build/pod.apk
 ```
 
-`build.sh` runs `aapt2 link` → `javac --release 17` → `d8 --min-api 26` → `zipalign` → `apksigner` with the debug keystore (`~/.android/debug.keystore`, created on first run if missing).
+`build.sh` runs `aapt2 link` → `javac --release 17` → `d8 --min-api 21` → `zipalign` → `apksigner` with the debug keystore (`~/.android/debug.keystore`, created on first run if missing).
 
 ## Install
 
+**Easiest — no build needed:** download `pod.apk` from [Releases](../../releases) (debug-signed), install it on the phone, open it, and fill in the first-run form (server URL, username, password) → **Save & start**.
+
+Make it the home screen: press HOME, pick **Pod** → *Always* — or `adb shell cmd package set-home-activity com.adil.pod/.MainActivity`.
+
+**From source** (see [Build](#build)):
+
 ```bash
 adb install -r build/pod.apk
-adb shell mkdir -p /sdcard/Android/data/com.adil.pod/files
-adb push pod.conf /sdcard/Android/data/com.adil.pod/files/pod.conf    # see pod.conf.example
-adb shell pm grant com.adil.pod android.permission.POST_NOTIFICATIONS  # lock-screen widget
-adb shell cmd package set-home-activity com.adil.pod/.MainActivity     # make Pod the home screen
+adb shell pm grant com.adil.pod android.permission.POST_NOTIFICATIONS   # Android 13+: the app also prompts
+adb shell cmd package set-home-activity com.adil.pod/.MainActivity      # make Pod the home screen
 ```
+
+Pre-seeding the connection instead of typing it: `adb push pod.conf /sdcard/Android/data/com.adil.pod/files/pod.conf` (see `pod.conf.example`) — it is read on first launch if nothing is saved yet.
 
 The package name is `com.adil.pod` — if you want your own, rename the `src/com/adil/pod` directory (e.g. `git mv`) and update `package=`/`android:name` in `AndroidManifest.xml` and the Java `package` lines.
 
 ## Config
 
-`pod.conf` is plain `key=value`; it is read from the app's external files dir on first launch and copied into SharedPreferences:
+On first run (or after clearing app data) you fill in the phone's form: server URL (`http://192.168.1.10:4533`), username, password. It is stored in SharedPreferences and also written to `pod.conf` in the app's external files dir (`/sdcard/Android/data/com.adil.pod/files/pod.conf`) — plain `key=value`:
 
 ```
 server=http://192.168.1.10:4533
 user=<subsonic user>
 pass=<subsonic password>
 ```
+
+To change servers later: Android Settings → Apps → Pod → Storage → **Clear data**, then relaunch — the form is back.
 
 Auth is Subsonic salted-MD5 (`t = md5(pass + salt)`) — the password itself is never sent.
 
@@ -92,7 +100,7 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 ## Layout
 
 ```
-src/com/adil/pod/MainActivity.java   immersive fullscreen, pod.conf, hardware keys
+src/com/adil/pod/MainActivity.java   immersive fullscreen, first-run setup form, config, hardware keys
 src/com/adil/pod/PodView.java        drawn screen + click wheel + navigation + MediaPlayer + MediaSession
 src/com/adil/pod/Subsonic.java       Subsonic REST client (md5 token auth, org.json)
 AndroidManifest.xml
