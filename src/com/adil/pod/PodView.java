@@ -1,0 +1,571 @@
+// FILE: src/com/adil/pod/PodView.java
+// The whole iPod Classic experience: a custom-drawn screen + click wheel.
+package com.adil.pod;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class PodView extends View {
+
+    // ---------------- screens ----------------
+    static class Screen {
+        final String kind;      // root | music | artists | albums | artist | album | songs | playlists | playlist | nowplaying
+        final String title;
+        String ctx;             // artist / album / playlist id
+        List<Subsonic.Row> rows = new ArrayList<>();
+        int sel = 0;
+        boolean loading = false;
+        boolean autoPlay = false;
+        String err = null;
+
+        Screen(String kind, String title) { this.kind = kind; this.title = title; }
+    }
+
+    interface Load { void run() throws Exception; }
+
+    private Subsonic api;
+    private final List<Screen> stack = new ArrayList<>();
+
+    private final MediaPlayer mp = new MediaPlayer();
+    private final ExecutorService pool = Executors.newFixedThreadPool(3);
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private List<Subsonic.Row> queue = new ArrayList<>();
+    private int qidx = -1;
+    private boolean prepared = false;
+    private String curTitle = "", curArtist = "", curAlbum = "", curCover = null;
+    private Bitmap art;
+    private static class ArtCache extends LinkedHashMap<String, Bitmap> {
+        ArtCache() { super(8, 0.75f, true); }
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > 12; }
+    }
+    private final Map<String, Bitmap> artCache = new ArtCache();
+
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private float d;
+    private float scrL, scrT, scrR, scrB;
+    private float wcx, wcy, wr, winner;
+
+    // touch state
+    private boolean wheelDown, centerDown, rotated;
+    private double lastAng, accum;
+
+    public PodView(Context ctx) {
+        super(ctx);
+        setFocusable(true);
+        mp.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+        mp.setOnPreparedListener(m -> {
+            prepared = true;
+            try { m.start(); } catch (Exception e) { prepared = false; }
+            invalidate();
+        });
+        mp.setOnCompletionListener(m -> {
+            if (qidx + 1 < queue.size()) playAt(qidx + 1);
+            else { prepared = false; invalidate(); }
+        });
+        mp.setOnErrorListener((m, what, extra) -> { prepared = false; invalidate(); return true; });
+        try { mp.setWakeMode(ctx.getApplicationContext(), android.os.PowerManager.PARTIAL_WAKE_LOCK); } catch (Exception ignored) { }
+    }
+
+    public void start(Subsonic api) {
+        this.api = api;
+        Screen root = new Screen("root", "iPod");
+        root.rows.add(new Subsonic.Row("music", "Music", null, null));
+        root.rows.add(new Subsonic.Row("playlists", "Playlists", null, null));
+        root.rows.add(new Subsonic.Row("shuffle", "Shuffle Songs", null, null));
+        root.rows.add(new Subsonic.Row("nowplaying", "Now Playing", null, null));
+        root.rows.add(new Subsonic.Row("settings", "Settings", null, null));
+        stack.add(root);
+        invalidate();
+    }
+
+    private Screen top() { return stack.get(stack.size() - 1); }
+
+    // ---------------- geometry ----------------
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        d = getResources().getDisplayMetrics().density;
+        float pad = 14 * d;
+        scrL = pad; scrR = w - pad; scrT = 26 * d;
+        scrB = scrT + (scrR - scrL) * 0.74f;
+        float top = scrB + 16 * d;
+        float avail = h - top - 16 * d;
+        wr = Math.min(w * 0.40f, avail / 2f - 6 * d);
+        wcx = w / 2f;
+        wcy = top + avail / 2f;
+        winner = wr * 0.64f;
+    }
+
+    // ---------------- drawing ----------------
+    @Override protected void onDraw(Canvas c) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFE9E9E9);
+        c.drawRect(0, 0, getWidth(), getHeight(), p);
+
+        // screen
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE);
+        c.drawRect(scrL, scrT, scrR, scrB, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.2f * d); p.setColor(0xFF2B2B2B);
+        c.drawRect(scrL, scrT, scrR, scrB, p);
+
+        Screen s = top();
+        if ("nowplaying".equals(s.kind)) drawNowPlaying(c);
+        else drawList(c, s);
+
+        drawWheel(c);
+    }
+
+    private String fit(String text, float maxW) {
+        if (text == null) return "";
+        if (p.measureText(text) <= maxW) return text;
+        float dotW = p.measureText("…");
+        int n = p.breakText(text, true, Math.max(0, maxW - dotW), null);
+        return text.substring(0, Math.max(0, n)) + "…";
+    }
+
+    private void drawList(Canvas c, Screen s) {
+        float x0 = scrL + 10 * d, x1 = scrR - 10 * d;
+        float mid = (scrL + scrR) / 2f;
+
+        p.setStyle(Paint.Style.FILL);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setTextSize(17 * d);
+        p.setColor(0xFF111111);
+        p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(s.title, mid, scrT + 30 * d, p);
+        p.setStrokeWidth(1.5f * d); p.setColor(0xFFBBBBBB);
+        c.drawLine(scrL, scrT + 38 * d, scrR, scrT + 38 * d, p);
+
+        float listTop = scrT + 42 * d;
+        float rowH = (scrB - listTop - 4 * d) / 6f;
+
+        if (s.loading) {
+            p.setTypeface(Typeface.DEFAULT); p.setTextSize(15 * d); p.setColor(0xFF666666);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("Loading…", mid, (scrT + scrB) / 2f, p);
+            return;
+        }
+        if (s.err != null) {
+            p.setTypeface(Typeface.DEFAULT); p.setTextSize(13 * d); p.setColor(0xFFAA2222);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText(fit(s.err, scrR - scrL - 20 * d), mid, (scrT + scrB) / 2f, p);
+            return;
+        }
+        int n = s.rows.size();
+        int first = Math.max(0, Math.min(s.sel - 2, Math.max(0, n - 6)));
+        for (int k = 0; k < 6; k++) {
+            int i = first + k;
+            if (i >= n) break;
+            float top = listTop + k * rowH;
+            boolean sel = (i == s.sel);
+            if (sel) {
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFF141414);
+                c.drawRect(scrL + 2 * d, top, scrR - 2 * d, top + rowH, p);
+            }
+            Subsonic.Row r = s.rows.get(i);
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(16 * d);
+            p.setColor(sel ? 0xFFFFFFFF : 0xFF111111);
+            p.setTextAlign(Paint.Align.LEFT);
+            float base = top + rowH * 0.66f;
+            c.drawText(fit(r.title, (x1 - x0) - (r.sub != null ? 52 * d : 0)), x0, base, p);
+            if (r.sub != null && !r.sub.isEmpty()) {
+                p.setTextSize(12 * d);
+                p.setTextAlign(Paint.Align.RIGHT);
+                p.setColor(sel ? 0xFFCCCCCC : 0xFF777777);
+                c.drawText(r.sub, x1 - 2 * d, base, p);
+            }
+        }
+    }
+
+    private void drawNowPlaying(Canvas c) {
+        float w = scrR - scrL;
+        float mid = (scrL + scrR) / 2f;
+        float artS = Math.min(w - 56 * d, (scrB - scrT) * 0.56f);
+        float ax = mid - artS / 2f, ay = scrT + 12 * d;
+
+        if (art != null) {
+            p.setStyle(Paint.Style.FILL);
+            c.drawBitmap(art, null, new RectF(ax, ay, ax + artS, ay + artS), p);
+        } else {
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFFE6E6E6);
+            c.drawRect(ax, ay, ax + artS, ay + artS, p);
+            p.setColor(0xFF9A9A9A); p.setTextSize(artS * 0.36f); p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("♪", mid, ay + artS * 0.68f, p);
+        }
+
+        float ty = ay + artS + 28 * d;
+        p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextSize(17 * d);
+        p.setColor(0xFF111111); p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(fit(curTitle, w - 24 * d), mid, ty, p);
+        p.setTypeface(Typeface.DEFAULT); p.setTextSize(14 * d);
+        p.setColor(0xFF333333);
+        c.drawText(fit(curArtist, w - 24 * d), mid, ty + 22 * d, p);
+        p.setTextSize(12 * d); p.setColor(0xFF777777);
+        c.drawText(fit(curAlbum, w - 24 * d), mid, ty + 40 * d, p);
+
+        if (qidx >= 0 && !queue.isEmpty()) {
+            p.setTextSize(11 * d); p.setColor(0xFF777777); p.setTextAlign(Paint.Align.RIGHT);
+            c.drawText((qidx + 1) + " of " + queue.size(), scrR - 12 * d, scrT + 18 * d, p);
+        }
+
+        int dur = prepared || mp.isPlaying() ? mp.getDuration() : 0;
+        int pos = qidx >= 0 ? Math.max(0, mp.getCurrentPosition()) : 0;
+        float barL = scrL + 26 * d, barR = scrR - 26 * d, barY = scrB - 30 * d;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFD0D0D0); c.drawRect(barL, barY, barR, barY + 4 * d, p);
+        if (dur > 0) {
+            float f = Math.min(1f, pos / (float) dur);
+            p.setColor(0xFF222222); c.drawRect(barL, barY, barL + (barR - barL) * f, barY + 4 * d, p);
+        }
+        p.setTextSize(11 * d); p.setColor(0xFF666666);
+        p.setTextAlign(Paint.Align.LEFT); c.drawText(Subsonic.fmt(pos / 1000), barL, barY - 6 * d, p);
+        p.setTextAlign(Paint.Align.RIGHT);
+        c.drawText("-" + Subsonic.fmt(Math.max(0, dur - pos) / 1000), barR, barY - 6 * d, p);
+    }
+
+    private void drawWheel(Canvas c) {
+        // ring + hole + center button
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFCFCFCF); c.drawCircle(wcx, wcy, wr, p);
+        p.setColor(0xFFEDEDED); c.drawCircle(wcx, wcy, winner - 3 * d, p);
+        p.setColor(0xFFD9D9D9); c.drawCircle(wcx, wcy, winner * 0.60f, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.6f * d); p.setColor(0xFFB2B2B2);
+        c.drawCircle(wcx, wcy, wr, p);
+        c.drawCircle(wcx, wcy, winner, p);
+        c.drawCircle(wcx, wcy, winner * 0.60f, p);
+
+        float midR = (wr + winner) / 2f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF555555);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setTextSize(wr * 0.135f);
+        p.setTextAlign(Paint.Align.CENTER);
+        c.drawText("MENU", wcx, wcy - midR + wr * 0.05f, p);
+
+        drawTrackIcons(c, midR, true);
+        drawTrackIcons(c, midR, false);
+        drawPlayPause(c, wcy + midR);
+    }
+
+    private void drawTrackIcons(Canvas c, float midR, boolean next) {
+        float sgn = next ? 1f : -1f;
+        float cx = wcx + sgn * midR, cy = wcy;
+        float s = wr * 0.075f;
+        p.setStyle(Paint.Style.FILL); p.setColor(0xFF555555);
+        for (int t = 0; t < 2; t++) {
+            float bx = cx + sgn * (-s * 0.75f + t * s * 0.95f);
+            Path pth = new Path();
+            pth.moveTo(bx - sgn * s * 0.45f, cy - s);
+            pth.lineTo(bx - sgn * s * 0.45f, cy + s);
+            pth.lineTo(bx + sgn * s * 0.45f, cy);
+            pth.close();
+            c.drawPath(pth, p);
+        }
+        float barX = cx + sgn * s * 1.28f;
+        c.drawRect(Math.min(barX, barX + sgn * s * 0.22f), cy - s, Math.max(barX, barX + sgn * s * 0.22f), cy + s, p);
+    }
+
+    private void drawPlayPause(Canvas c, float cy) {
+        float s = wr * 0.075f;
+        p.setStyle(Paint.Style.FILL); p.setColor(0xFF555555);
+        if (mp.isPlaying()) {
+            c.drawRect(wcx - s * 0.70f, cy - s, wcx - s * 0.20f, cy + s, p);
+            c.drawRect(wcx + s * 0.20f, cy - s, wcx + s * 0.70f, cy + s, p);
+        } else {
+            Path tri = new Path();
+            tri.moveTo(wcx - s * 0.45f, cy - s);
+            tri.lineTo(wcx - s * 0.45f, cy + s);
+            tri.lineTo(wcx + s * 0.65f, cy);
+            tri.close();
+            c.drawPath(tri, p);
+        }
+    }
+
+    // ---------------- touch ----------------
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        double dx = e.getX() - wcx, dy = e.getY() - wcy;
+        double dist = Math.hypot(dx, dy);
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                centerDown = dist <= winner * 0.60f;
+                wheelDown = !centerDown && dist <= wr * 1.06;
+                lastAng = Math.atan2(dy, dx);
+                accum = 0; rotated = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (wheelDown) {
+                    double a = Math.atan2(dy, dx);
+                    double del = a - lastAng;
+                    while (del > Math.PI) del -= 2 * Math.PI;
+                    while (del < -Math.PI) del += 2 * Math.PI;
+                    lastAng = a;
+                    accum += del;
+                    double step = 0.20;
+                    while (Math.abs(accum) > step) {
+                        double sg = Math.signum(accum);
+                        wheelStep((int) sg);
+                        accum -= sg * step;
+                        rotated = true;
+                    }
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (centerDown) centerClick();
+                else if (wheelDown && !rotated) sectorClick(Math.toDegrees(Math.atan2(dy, dx)));
+                wheelDown = centerDown = false;
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                wheelDown = centerDown = false;
+                return true;
+        }
+        return true;
+    }
+
+    private void sectorClick(double deg) {
+        if (deg > -135 && deg <= -45) menuClick();                 // top    -> MENU
+        else if (deg > -45 && deg <= 45) skip(1);                  // right  -> next
+        else if (deg > 45 && deg <= 135) playPauseClick();         // bottom -> play/pause
+        else skip(-1);                                             // left   -> prev
+    }
+
+    private void wheelStep(int dir) {
+        Screen s = top();
+        if ("nowplaying".equals(s.kind)) {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+            return;
+        }
+        if (s.rows.isEmpty()) return;
+        s.sel = Math.max(0, Math.min(s.rows.size() - 1, s.sel + dir));
+        invalidate();
+    }
+
+    private void centerClick() {
+        if ("nowplaying".equals(top().kind)) playPauseClick();
+        else select();
+    }
+
+    public void menuClick() {
+        if (stack.size() > 1) { stack.remove(stack.size() - 1); invalidate(); }
+    }
+
+    // ---------------- navigation ----------------
+    private void select() {
+        Screen s = top();
+        if (s.loading || s.rows.isEmpty() || s.sel >= s.rows.size()) return;
+        Subsonic.Row r = s.rows.get(s.sel);
+        switch (s.kind) {
+            case "root":
+                if ("music".equals(r.id)) {
+                    Screen m = new Screen("music", "Music");
+                    m.rows.add(new Subsonic.Row("artists", "Artists", null, null));
+                    m.rows.add(new Subsonic.Row("albums", "Albums", null, null));
+                    m.rows.add(new Subsonic.Row("songs", "Songs", null, null));
+                    stack.add(m);
+                    invalidate();
+                } else if ("playlists".equals(r.id)) openPlaylists();
+                else if ("shuffle".equals(r.id)) openShuffle();
+                else if ("nowplaying".equals(r.id)) {
+                    if (qidx >= 0) { stack.add(new Screen("nowplaying", "Now Playing")); invalidate(); }
+                }
+                else if ("settings".equals(r.id)) {
+                    try {
+                        Intent i = new Intent(android.provider.Settings.ACTION_SETTINGS);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        getContext().startActivity(i);
+                    } catch (Exception ignored) { }
+                }
+                break;
+            case "music":
+                if ("artists".equals(r.id)) open(new Screen("artists", "Artists"), "artists");
+                else if ("albums".equals(r.id)) open(new Screen("albums", "Albums"), "albums");
+                else if ("songs".equals(r.id)) open(new Screen("songs", "Songs"), "songs");
+                break;
+            case "artists":
+                openArtist(r.id);
+                break;
+            case "albums":
+            case "artist":
+                openAlbum(r.id);
+                break;
+            case "playlists":
+                openPlaylist(r.id);
+                break;
+            case "album":
+            case "songs":
+            case "playlist":
+                playFrom(s, s.sel);
+                break;
+        }
+    }
+
+    private void open(Screen s, String what) {
+        stack.add(s);
+        load(s, () -> {
+            if ("artists".equals(what)) s.rows = api.artists();
+            else if ("albums".equals(what)) s.rows = api.allAlbums();
+            else if ("songs".equals(what)) s.rows = api.songs();
+            else if ("playlists".equals(what)) s.rows = api.playlists();
+        });
+    }
+
+    private void openPlaylists() {
+        open(new Screen("playlists", "Playlists"), "playlists");
+    }
+
+    private void openArtist(String id) {
+        Screen s = new Screen("artist", "Albums");
+        s.ctx = id;
+        stack.add(s);
+        load(s, () -> s.rows = api.artistAlbums(id));
+    }
+
+    private void openAlbum(String id) {
+        Screen s = new Screen("album", "Songs");
+        s.ctx = id;
+        stack.add(s);
+        load(s, () -> s.rows = api.albumSongs(id));
+    }
+
+    private void openPlaylist(String id) {
+        Screen s = new Screen("playlist", "Playlist");
+        s.ctx = id;
+        stack.add(s);
+        load(s, () -> s.rows = api.playlistSongs(id));
+    }
+
+    private void openShuffle() {
+        Screen s = new Screen("songs", "Shuffle");
+        s.autoPlay = true;
+        stack.add(s);
+        load(s, () -> {
+            List<Subsonic.Row> r = api.songs();
+            Collections.shuffle(r);
+            s.rows = r;
+        });
+    }
+
+    private void load(final Screen s, final Load work) {
+        s.loading = true;
+        invalidate();
+        pool.execute(() -> {
+            String err = null;
+            try { work.run(); }
+            catch (Exception ex) { err = ex.getMessage() == null ? ex.toString() : ex.getMessage(); }
+            final String e = err;
+            ui.post(() -> {
+                s.loading = false; s.err = e;
+                if (s.autoPlay && s.err == null && !s.rows.isEmpty()) playFrom(s, 0);
+                invalidate();
+            });
+        });
+    }
+
+    // ---------------- playback ----------------
+    private void playFrom(Screen s, int i) {
+        queue = new ArrayList<>(s.rows);
+        if (!"nowplaying".equals(top().kind)) stack.add(new Screen("nowplaying", "Now Playing"));
+        playAt(i);
+    }
+
+    private void playAt(int i) {
+        if (queue.isEmpty()) return;
+        qidx = ((i % queue.size()) + queue.size()) % queue.size();
+        Subsonic.Row r = queue.get(qidx);
+        curTitle = r.title;
+        curArtist = r.artist;
+        curAlbum = r.album;
+        curCover = r.cover;
+        art = curCover == null ? null : artCache.get(curCover);
+        if (art == null && curCover != null) loadArt(curCover);
+        prepared = false;
+        try {
+            mp.reset();
+            mp.setDataSource(getContext(), Uri.parse(api.streamUrl(r.id)));
+            mp.prepareAsync();
+        } catch (Exception e) { prepared = false; }
+        invalidate();
+    }
+
+    private void loadArt(final String coverId) {
+        pool.execute(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(api.coverUrl(coverId, 512)).openConnection();
+                c.setConnectTimeout(8000); c.setReadTimeout(15000);
+                InputStream in = c.getInputStream();
+                final Bitmap b = BitmapFactory.decodeStream(in);
+                in.close();
+                if (b != null) ui.post(() -> {
+                    artCache.put(coverId, b);
+                    if (coverId.equals(curCover)) { art = b; invalidate(); }
+                });
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void skip(int dir) {
+        if (queue.isEmpty()) return;
+        int next = qidx + dir;
+        if (next < 0) next = 0;
+        if (next >= queue.size()) next = queue.size() - 1;
+        if (next != qidx) playAt(next);
+    }
+
+    private void playPauseClick() {
+        if (qidx < 0) return;
+        try {
+            if (mp.isPlaying()) mp.pause();
+            else if (prepared) mp.start();
+        } catch (Exception ignored) { }
+        invalidate();
+    }
+
+    // ---------------- ticker ----------------
+    private class Ticker implements Runnable {
+        @Override public void run() {
+            if (isAttachedToWindow()) { invalidate(); ui.postDelayed(this, 500); }
+        }
+    }
+    private final Runnable ticker = new Ticker();
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ui.postDelayed(ticker, 500);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        ui.removeCallbacks(ticker);
+    }
+}
