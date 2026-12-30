@@ -13,6 +13,8 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **iPod Classic UI** — a custom-drawn screen and click wheel in one `View`: no XML layouts, no AndroidX, one activity, plain Java (~29 KB APK).
 - **The wheel is the whole interface** — rotate to scroll, centre to select, top = MENU, left/right = previous/next track, bottom = play/pause. A haptic tick per detent.
 - **Volume rocker = a physical scroll wheel** in list screens, and real volume again on Now Playing.
+- **Now-playing strip** on every screen — current song, artist and a mini progress line; tap it to jump to Now Playing.
+- **Seek** — tap or drag the progress bar on Now Playing to jump anywhere in the track.
 - **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming (no downloads).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
 - **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
@@ -29,6 +31,8 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 | Tap bottom of ring | play / pause |
 | Volume rocker | scroll lists; volume on Now Playing |
 | Hardware BACK | same as MENU |
+| Tap the top strip (song title) | open Now Playing from any screen |
+| Tap / drag the progress bar on Now Playing | seek within the track |
 
 Rotation step is 0.20 rad (≈ 11.5°, about 70 px of arc) — a straight radial swipe does nothing; it has to be rotation, like the real wheel. Geometry is computed from the view's size and density, so it scales to the screen (designed around the A32's 1080×2400 @ 420 dpi).
 
