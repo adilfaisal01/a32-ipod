@@ -1,0 +1,180 @@
+// FILE: src/com/adil/pod/Subsonic.java
+// Tiny Subsonic API client for the Pod app. No third-party deps (org.json is in android.jar).
+package com.adil.pod;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+
+public class Subsonic {
+
+    /** One row in any list screen. */
+    public static class Row {
+        public final String id, title, sub, cover;
+        public String artist = "", album = "";
+        public Row(String id, String title, String sub, String cover) {
+            this.id = id; this.title = title; this.sub = sub; this.cover = cover;
+        }
+    }
+
+    private final String base, user, token;
+    private final String salt = "p0d";
+
+    public Subsonic(String base, String user, String pass) {
+        this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+        this.user = user;
+        this.token = md5(pass + salt);
+    }
+
+    static String md5(String s) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] d = md.digest(s.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    static String enc(String s) {
+        try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    private String auth() {
+        return "u=" + enc(user) + "&t=" + token + "&s=" + salt + "&v=1.16.1&c=Pod";
+    }
+
+    public String url(String endpoint, String... kv) {
+        StringBuilder sb = new StringBuilder(base).append("/rest/").append(endpoint);
+        sb.append("?").append(auth()).append("&f=json");
+        for (int i = 0; i + 1 < kv.length; i += 2)
+            sb.append("&").append(kv[i]).append("=").append(enc(kv[i + 1]));
+        return sb.toString();
+    }
+
+    public String streamUrl(String id) {
+        return base + "/rest/stream?id=" + enc(id) + "&" + auth();
+    }
+
+    public String coverUrl(String id, int size) {
+        return base + "/rest/getCoverArt?id=" + enc(id) + "&size=" + size + "&" + auth();
+    }
+
+    private JSONObject call(String endpoint, String... kv) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url(endpoint, kv)).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(20000);
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        if (in != null) {
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+        }
+        JSONObject r = new JSONObject(new String(bo.toByteArray(), "UTF-8")).getJSONObject("subsonic-response");
+        if (!"ok".equals(r.optString("status"))) throw new Exception("API: " + r.optString("error", "error " + code));
+        return r;
+    }
+
+    static JSONArray arr(JSONObject o, String key) {
+        if (o == null) return new JSONArray();
+        Object v = o.opt(key);
+        if (v == null) return new JSONArray();
+        if (v instanceof JSONArray) return (JSONArray) v;
+        return new JSONArray().put(v);
+    }
+
+    public List<Row> artists() throws Exception {
+        JSONArray idx = arr(call("getArtists").getJSONObject("artists"), "index");
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < idx.length(); i++) {
+            JSONArray a = arr(idx.getJSONObject(i), "artist");
+            for (int j = 0; j < a.length(); j++) {
+                JSONObject o = a.getJSONObject(j);
+                out.add(new Row(o.optString("id"), o.optString("name"),
+                        o.optInt("albumCount", 0) + " albums", o.optString("coverArt", null)));
+            }
+        }
+        return out;
+    }
+
+    public List<Row> allAlbums() throws Exception {
+        JSONObject r = call("getAlbumList2", "type", "alphabeticalByName", "size", "500");
+        return albumRows(arr(r.optJSONObject("albumList2"), "album"));
+    }
+
+    public List<Row> artistAlbums(String artistId) throws Exception {
+        JSONObject r = call("getArtist", "id", artistId);
+        return albumRows(arr(r.optJSONObject("artist"), "album"));
+    }
+
+    private List<Row> albumRows(JSONArray a) throws Exception {
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            out.add(new Row(o.optString("id"), o.optString("name"),
+                    o.optString("year", ""), o.optString("coverArt", null)));
+        }
+        return out;
+    }
+
+    public List<Row> albumSongs(String albumId) throws Exception {
+        JSONObject r = call("getAlbum", "id", albumId);
+        return songRows(arr(r.optJSONObject("album"), "song"));
+    }
+
+    public List<Row> songs() throws Exception {
+        JSONObject r = call("search3", "query", "", "songCount", "500", "artistCount", "0", "albumCount", "0");
+        JSONArray a = arr(r.optJSONObject("searchResult3"), "song");
+        if (a.length() == 0) {
+            JSONObject rr = call("getRandomSongs", "size", "500");
+            a = arr(rr.optJSONObject("randomSongs"), "song");
+        }
+        return songRows(a);
+    }
+
+    public List<Row> playlists() throws Exception {
+        JSONObject r = call("getPlaylists");
+        JSONArray a = arr(r.optJSONObject("playlists"), "playlist");
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            out.add(new Row(o.optString("id"), o.optString("name"), o.optInt("songCount", 0) + " songs", null));
+        }
+        return out;
+    }
+
+    public List<Row> playlistSongs(String id) throws Exception {
+        JSONObject r = call("getPlaylist", "id", id);
+        return songRows(arr(r.optJSONObject("playlist"), "entry"));
+    }
+
+    private List<Row> songRows(JSONArray a) throws Exception {
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            int tr = o.optInt("track", 0);
+            String title = o.optString("title", "?");
+            if (tr > 0) title = tr + ". " + title;
+            Row r = new Row(o.optString("id"), title, fmt(o.optInt("duration", 0)), o.optString("coverArt", null));
+            r.artist = o.optString("artist", "");
+            r.album = o.optString("album", "");
+            out.add(r);
+        }
+        return out;
+    }
+
+    static String fmt(int sec) {
+        if (sec < 0) sec = 0;
+        return String.format("%d:%02d", sec / 60, sec % 60);
+    }
+}
