@@ -472,8 +472,10 @@ public class PodView extends View {
     }
 
     // ---------------- touch ----------------
+    /** Tap target for the strip; generous vertically because fingers drift on release. */
     private boolean inStrip(float x, float y) {
-        return x >= scrL && x <= scrR && y >= scrT && y <= scrT + stripH;
+        return x >= scrL && x <= scrR
+                && y >= scrT - 18 * d && y <= scrT + stripH + 10 * d;
     }
 
     private boolean inSeekBar(float x, float y) {
@@ -567,10 +569,8 @@ public class PodView extends View {
                 }
                 if (stripTap) {
                     stripTap = false;
-                    if (inStrip(e.getX(), e.getY())) {
-                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                        openNowPlaying();
-                    }
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    openNowPlaying();
                 }
                 else if (centerDown) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
                 else if (wheelDown && !rotated) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
