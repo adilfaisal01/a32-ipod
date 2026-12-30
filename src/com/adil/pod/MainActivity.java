@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
     private PodView pod;
     private boolean started;
 
+    @SuppressWarnings("deprecation") // legacy fullscreen flags: minSdk 21 has no WindowInsetsController
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
@@ -60,6 +61,7 @@ public class MainActivity extends Activity {
         pod.start(new Subsonic(cfg[0], cfg[1], cfg[2]));
     }
 
+    @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (started) pod.menuClick();
         else super.onBackPressed();

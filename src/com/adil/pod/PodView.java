@@ -32,7 +32,7 @@ import android.view.View;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -41,7 +41,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class PodView extends View {
+public final class PodView extends View {
 
     // ---------------- screens ----------------
     static class Screen {
@@ -72,6 +72,7 @@ public class PodView extends View {
     private String curTitle = "", curArtist = "", curAlbum = "", curCover = null;
     private Bitmap art;
     private static class ArtCache extends LinkedHashMap<String, Bitmap> {
+        private static final long serialVersionUID = 1L;
         ArtCache() { super(8, 0.75f, true); }
         @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > 12; }
     }
@@ -157,6 +158,7 @@ public class PodView extends View {
         invalidate(); syncSession();
     }
 
+    @SuppressWarnings("deprecation")
     private void syncSession() {
         if (session == null) return;
         lastSync = SystemClock.uptimeMillis();
@@ -767,7 +769,7 @@ public class PodView extends View {
     private void loadArt(final String coverId) {
         pool.execute(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(api.coverUrl(coverId, 512)).openConnection();
+                HttpURLConnection c = (HttpURLConnection) URI.create(api.coverUrl(coverId, 512)).toURL().openConnection();
                 c.setConnectTimeout(8000); c.setReadTimeout(15000);
                 InputStream in = c.getInputStream();
                 final Bitmap b = BitmapFactory.decodeStream(in);

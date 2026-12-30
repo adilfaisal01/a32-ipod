@@ -8,7 +8,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -31,6 +31,7 @@ public class Subsonic {
     public Subsonic(String base, String user, String pass) {
         this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
         this.user = user;
+        // Subsonic API auth: t = md5(password + salt) is required by the protocol.
         this.token = md5(pass + salt);
     }
 
@@ -69,7 +70,7 @@ public class Subsonic {
     }
 
     private JSONObject call(String endpoint, String... kv) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url(endpoint, kv)).openConnection();
+        HttpURLConnection c = (HttpURLConnection) URI.create(url(endpoint, kv)).toURL().openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(20000);
         int code = c.getResponseCode();
