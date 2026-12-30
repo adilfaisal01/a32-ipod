@@ -59,6 +59,15 @@ export ANDROID_SDK_ROOT=/path/to/android-sdk      # or put the SDK at ./sdk
 
 `build.sh` runs `aapt2 link` → `javac --release 17` → `d8 --min-api 21` → `zipalign` → `apksigner` with the debug keystore (`~/.android/debug.keystore`, created on first run if missing).
 
+## Release
+
+```bash
+./release.sh v1.2                                          # auto-generated notes
+./release.sh v1.2 -m "Now-playing banner, seek, and fixes"  # custom notes
+```
+
+`release.sh` requires a clean `main` checkout, an available Android SDK and an authenticated `gh` CLI. It increments `versionCode` and sets `versionName` in `AndroidManifest.xml`, commits the bump (`chore: release vX.Y`), runs `./build.sh`, creates tag `vX.Y`, pushes `main` + the tag, and publishes a GitHub release with `pod.apk` attached.
+
 ## Install
 
 **Easiest — no build needed:** download `pod.apk` from [Releases](../../releases) (debug-signed), install it on the phone, open it, and fill in the first-run form (server URL, username, password) → **Save & start**.
@@ -111,6 +120,7 @@ src/com/adil/pod/PodView.java        drawn screen + click wheel + navigation + M
 src/com/adil/pod/Subsonic.java       Subsonic REST client (md5 token auth, org.json)
 AndroidManifest.xml
 build.sh                             raw SDK build (no gradle)
+release.sh                           bump version, build, tag, push, publish GitHub release
 debloat/a32_debloat.sh               reversible de-Google / de-Samsung package list
 pod.conf.example
 screenshots/
