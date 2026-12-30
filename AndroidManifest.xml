@@ -2,8 +2,8 @@
 <!-- FILE: AndroidManifest.xml -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.adil.pod"
-    android:versionCode="2"
-    android:versionName="1.1.1">
+    android:versionCode="3"
+    android:versionName="1.1.2">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.INTERNET" />
