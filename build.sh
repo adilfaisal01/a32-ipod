@@ -32,7 +32,7 @@ mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/gen"
 javac --release 17 -Xlint:-options -classpath "$PLAT" -d "$OUT/classes" \
   $(find "$APP/src" "$OUT/gen" -name '*.java')
 
-"$BT/d8" --min-api 26 --lib "$PLAT" --output "$OUT/dex" \
+"$BT/d8" --min-api 21 --lib "$PLAT" --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class')
 
 cp "$OUT/base.apk" "$OUT/app-unsigned.apk"

@@ -23,6 +23,7 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.HapticFeedbackConstants;
@@ -126,7 +127,7 @@ public class PodView extends View {
     private void setupSession() {
         Context ctx = getContext();
         nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
+        if (nm != null && Build.VERSION.SDK_INT >= 26) {
             NotificationChannel c = new NotificationChannel(CH, "Playback", NotificationManager.IMPORTANCE_LOW);
             c.setShowBadge(false);
             nm.createNotificationChannel(c);
@@ -175,7 +176,10 @@ public class PodView extends View {
                 .setState(state, pos, 1f).build());
         if (nm != null && qidx >= 0) {
             try {
-                Notification n = new Notification.Builder(getContext(), CH)
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(getContext(), CH)
+                        : new Notification.Builder(getContext());   // pre-8.0: no channels
+                Notification n = b
                         .setSmallIcon(android.R.drawable.ic_media_play)
                         .setContentTitle(curTitle)
                         .setContentText(curArtist)
