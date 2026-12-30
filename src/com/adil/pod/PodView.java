@@ -18,6 +18,7 @@ import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -340,8 +341,8 @@ public class PodView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (centerDown) centerClick();
-                else if (wheelDown && !rotated) sectorClick(Math.toDegrees(Math.atan2(dy, dx)));
+                if (centerDown) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
+                else if (wheelDown && !rotated) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
                 wheelDown = centerDown = false;
                 return true;
             case MotionEvent.ACTION_CANCEL:
@@ -364,10 +365,16 @@ public class PodView extends View {
             AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
                     dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             return;
         }
-        if (s.rows.isEmpty()) return;
+        if (s.rows.isEmpty()) {
+            if (dir != 0) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            return;
+        }
+        int old = s.sel;
         s.sel = Math.max(0, Math.min(s.rows.size() - 1, s.sel + dir));
+        if (s.sel != old) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         invalidate();
     }
 
