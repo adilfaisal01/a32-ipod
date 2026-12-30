@@ -4,6 +4,7 @@ package com.adil.pod;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -22,6 +23,7 @@ import android.graphics.Typeface;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -90,6 +92,8 @@ public final class PodView extends View {
         MediaSession session;
         NotificationManager nm;
         long lastSync;
+        long sleepEndsAt;
+        int sleepMinutes;
         static final String CH = "pod";
 
         void ensureInit(Context ctx) {
@@ -141,6 +145,14 @@ public final class PodView extends View {
         private void sessionPause() {
             try { if (mp.isPlaying()) mp.pause(); } catch (Exception ignored) { }
             notifyChanged(); syncSession();
+        }
+
+        void sleepTick() {
+            if (sleepEndsAt > 0 && SystemClock.elapsedRealtime() >= sleepEndsAt) {
+                sleepEndsAt = 0;
+                sleepMinutes = 0;
+                sessionPause();
+            }
         }
 
         boolean isPlaying() {
@@ -271,6 +283,11 @@ public final class PodView extends View {
     private float stripH, stripTop, barL, barR, barY;
     private float wcx, wcy, wr, winner;
 
+    // settings
+    private boolean hapticsOn = true, clickSound = false;
+    private String scrollSpeed = "normal";
+    private ToneGenerator tone;
+
     // touch state
     private boolean wheelDown, centerDown, rotated, stripTap, scrubbing;
     private int scrubPos = -1;
@@ -280,6 +297,11 @@ public final class PodView extends View {
     public PodView(Context ctx) {
         super(ctx);
         setFocusable(true);
+        SharedPreferences sp = ctx.getSharedPreferences("pod", Context.MODE_PRIVATE);
+        hapticsOn = sp.getBoolean("haptics", true);
+        clickSound = sp.getBoolean("click", false);
+        scrollSpeed = sp.getString("scroll", "normal");
+        if (!"slow".equals(scrollSpeed) && !"fast".equals(scrollSpeed)) scrollSpeed = "normal";
         E.ensureInit(ctx);
     }
 
@@ -288,14 +310,41 @@ public final class PodView extends View {
         E.api = api;
         E.view = this;
         this.api = api;
+        resetToRoot();
+    }
+
+    private Screen rootScreen() {
         Screen root = new Screen("root", "iPod");
         root.rows.add(new Subsonic.Row("music", "Music", null, null));
         root.rows.add(new Subsonic.Row("playlists", "Playlists", null, null));
         root.rows.add(new Subsonic.Row("shuffle", "Shuffle Songs", null, null));
         root.rows.add(new Subsonic.Row("nowplaying", "Now Playing", null, null));
         root.rows.add(new Subsonic.Row("settings", "Settings", null, null));
-        stack.add(root);
+        return root;
+    }
+
+    private void resetToRoot() {
+        stack.clear();
+        stack.add(rootScreen());
         invalidate();
+    }
+
+    private double wheelStepRad() {
+        if ("slow".equals(scrollSpeed)) return 0.32;
+        if ("fast".equals(scrollSpeed)) return 0.12;
+        return 0.20;
+    }
+
+    private void feedback(int kind) {
+        if (hapticsOn) performHapticFeedback(kind);
+        if (clickSound) playClick();
+    }
+
+    private void playClick() {
+        try {
+            if (tone == null) tone = new ToneGenerator(AudioManager.STREAM_SYSTEM, 60);
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 20);
+        } catch (Exception ignored) { }
     }
 
     private void syncSession() { E.syncSession(); }
@@ -630,7 +679,7 @@ public final class PodView extends View {
                     while (del < -Math.PI) del += 2 * Math.PI;
                     lastAng = a;
                     accum += del;
-                    double step = 0.20;
+                    double step = wheelStepRad();
                     while (Math.abs(accum) > step) {
                         double sg = Math.signum(accum);
                         wheelStep((int) sg);
@@ -654,11 +703,11 @@ public final class PodView extends View {
                 }
                 if (stripTap) {
                     stripTap = false;
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    feedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     openNowPlaying();
                 }
-                else if (centerDown) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
-                else if (wheelDown && !rotated) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
+                else if (centerDown) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
+                else if (wheelDown && !rotated) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
                 wheelDown = centerDown = false;
                 return true;
             case MotionEvent.ACTION_CANCEL:
@@ -683,16 +732,16 @@ public final class PodView extends View {
             AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
                     dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
-            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            feedback(HapticFeedbackConstants.CLOCK_TICK);
             return;
         }
         if (s.rows.isEmpty()) {
-            if (dir != 0) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            if (dir != 0) feedback(HapticFeedbackConstants.CLOCK_TICK);
             return;
         }
         int old = s.sel;
         s.sel = Math.max(0, Math.min(s.rows.size() - 1, s.sel + dir));
-        if (s.sel != old) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        if (s.sel != old) feedback(HapticFeedbackConstants.CLOCK_TICK);
         invalidate();
     }
 
@@ -730,13 +779,7 @@ public final class PodView extends View {
                 } else if ("playlists".equals(r.id)) openPlaylists();
                 else if ("shuffle".equals(r.id)) openShuffle();
                 else if ("nowplaying".equals(r.id)) openNowPlaying();
-                else if ("settings".equals(r.id)) {
-                    try {
-                        Intent i = new Intent(android.provider.Settings.ACTION_SETTINGS);
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        getContext().startActivity(i);
-                    } catch (Exception ignored) { }
-                }
+                else if ("settings".equals(r.id)) openSettings();
                 break;
             case "music":
                 if ("artists".equals(r.id)) open(new Screen("artists", "Artists"), "artists");
@@ -758,7 +801,85 @@ public final class PodView extends View {
             case "playlist":
                 playFrom(s, s.sel);
                 break;
+            case "settings":
+                handleSetting(s, r.id);
+                break;
         }
+    }
+
+    private void openSettings() {
+        Screen s = new Screen("settings", "Settings");
+        fillSettings(s);
+        stack.add(s);
+        invalidate();
+    }
+
+    private void fillSettings(Screen s) {
+        int sel = s.sel;
+        s.rows.clear();
+        s.rows.add(new Subsonic.Row("haptics", "Haptics", hapticsOn ? "On" : "Off", null));
+        s.rows.add(new Subsonic.Row("click", "Click sound", clickSound ? "On" : "Off", null));
+        s.rows.add(new Subsonic.Row("scroll", "Scroll speed", cap(scrollSpeed), null));
+        s.rows.add(new Subsonic.Row("sleep", "Sleep timer", sleepLabel(), null));
+        s.rows.add(new Subsonic.Row("server", "Server…", null, null));
+        s.rows.add(new Subsonic.Row("reload", "Reload library", null, null));
+        s.rows.add(new Subsonic.Row("android", "Android settings", null, null));
+        s.sel = Math.min(sel, s.rows.size() - 1);
+    }
+
+    private static String cap(String s) {
+        if (s == null || s.isEmpty()) return "";
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private String sleepLabel() {
+        if (E.sleepEndsAt <= 0) return "Off";
+        long left = Math.max(0L, E.sleepEndsAt - SystemClock.elapsedRealtime());
+        return Subsonic.fmt((int) ((left + 999L) / 1000L));
+    }
+
+    private void handleSetting(Screen s, String id) {
+        SharedPreferences sp = getContext().getSharedPreferences("pod", Context.MODE_PRIVATE);
+        switch (id) {
+            case "haptics":
+                hapticsOn = !hapticsOn;
+                sp.edit().putBoolean("haptics", hapticsOn).apply();
+                if (hapticsOn) feedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                break;
+            case "click":
+                clickSound = !clickSound;
+                sp.edit().putBoolean("click", clickSound).apply();
+                if (clickSound) playClick();
+                break;
+            case "scroll":
+                scrollSpeed = "slow".equals(scrollSpeed) ? "normal"
+                        : "normal".equals(scrollSpeed) ? "fast" : "slow";
+                sp.edit().putString("scroll", scrollSpeed).apply();
+                break;
+            case "sleep":
+                if (E.sleepMinutes == 0) E.sleepMinutes = 15;
+                else if (E.sleepMinutes == 15) E.sleepMinutes = 30;
+                else if (E.sleepMinutes == 30) E.sleepMinutes = 60;
+                else E.sleepMinutes = 0;
+                E.sleepEndsAt = E.sleepMinutes == 0 ? 0
+                        : SystemClock.elapsedRealtime() + E.sleepMinutes * 60000L;
+                break;
+            case "server":
+                if (getContext() instanceof MainActivity) ((MainActivity) getContext()).showSetup();
+                return;
+            case "reload":
+                resetToRoot();
+                return;
+            case "android":
+                try {
+                    Intent i = new Intent(android.provider.Settings.ACTION_SETTINGS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getContext().startActivity(i);
+                } catch (Exception ignored) { }
+                return;
+        }
+        fillSettings(s);
+        invalidate();
     }
 
     private void open(Screen s, String what) {
@@ -837,6 +958,8 @@ public final class PodView extends View {
     private class Ticker implements Runnable {
         @Override public void run() {
             if (isAttachedToWindow()) {
+                E.sleepTick();
+                if ("settings".equals(top().kind) && E.sleepEndsAt > 0) fillSettings(top());
                 invalidate();
                 if (E.qidx >= 0 && SystemClock.uptimeMillis() - E.lastSync > 1000) syncSession();
                 ui.postDelayed(this, 500);
@@ -855,5 +978,9 @@ public final class PodView extends View {
         super.onDetachedFromWindow();
         if (E.view == this) E.view = null;
         ui.removeCallbacks(ticker);
+        if (tone != null) {
+            tone.release();
+            tone = null;
+        }
     }
 }

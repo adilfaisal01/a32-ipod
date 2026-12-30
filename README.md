@@ -18,7 +18,8 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming (no downloads).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
 - **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
-- **Music-only device** — HOME + LAUNCHER intent filters; a *Settings* row (and hardware BACK) drops into Android Settings.
+- **In-app Settings** — haptics, iPod click sound, scroll speed, sleep timer, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
+- **Music-only device** — HOME + LAUNCHER intent filters.
 
 ## Controls
 
@@ -96,7 +97,7 @@ user=<subsonic user>
 pass=<subsonic password>
 ```
 
-To change servers later: Android Settings → Apps → Pod → Storage → **Clear data**, then relaunch — the form is back.
+To change servers later: **Settings → Server…** in the app (or Android Settings → Apps → Pod → Storage → **Clear data**, then relaunch — the form is back).
 
 Auth is Subsonic salted-MD5 (`t = md5(pass + salt)`) — the password itself is never sent.
 

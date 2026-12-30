@@ -77,7 +77,8 @@ public class MainActivity extends Activity {
 
     // ---------------- first-run setup form ----------------
 
-    private void showSetup() {
+    void showSetup() {
+        started = false;
         int dp = (int) getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);

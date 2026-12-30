@@ -46,7 +46,7 @@ If Android doesn't ask, open **Settings → Apps → Choose default apps → Hom
 
 ## 5. That's it — you're on the iPod
 
-The root menu: **Music** (Artists / Albums / Songs), **Playlists**, **Shuffle Songs**, **Now Playing**, **Settings**.
+The root menu: **Music** (Artists / Albums / Songs), **Playlists**, **Shuffle Songs**, **Now Playing**, **Settings**. The in-app **Settings** screen has haptics, click sound, scroll speed, a sleep timer, server re-setup and reload library.
 
 ![iPod root menu: Music highlighted, click wheel with MENU / prev / next / play](screenshots/onboarding/4-root.jpg)
 
@@ -88,7 +88,7 @@ And on the lock screen you get the media widget with working play / next / prev 
 |---|---|
 | "Couldn't reach the server" when you hit Save & start | Phone and server on the same Wi-Fi? Open `http://<server>:<port>` in the phone's browser — you should see Navidrome's page. Check the URL has the right port. |
 | No lock-screen widget / no media controls | Allow notifications: **Settings → Apps → Pod → Notifications**. |
-| Played the wrong thing / want a different server | **Settings → Apps → Pod → Storage → Clear data**, reopen Pod — the setup form comes back. |
+| Played the wrong thing / want a different server | In the app: **Settings → Server…** — or **Settings → Apps → Pod → Storage → Clear data**, reopen Pod, and the setup form comes back. |
 | It keeps booting to the old launcher | **Settings → Apps → Choose default apps → Home app → Pod**. |
 | It won't install | Allow "install unknown apps" for the browser / file manager you downloaded with. |
 | Tapping a list doesn't scroll | You have to **rotate** along the wheel ring — a straight swipe does nothing. |
