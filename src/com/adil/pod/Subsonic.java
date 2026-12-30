@@ -22,6 +22,8 @@ public class Subsonic {
     public static class Row {
         public final String id, title, sub, cover;
         public String artist = "", album = "", suffix = "";
+        public boolean starred;
+        public int rating;
         public Row(String id, String title, String sub, String cover) {
             this.id = id; this.title = title; this.sub = sub; this.cover = cover;
         }
@@ -219,6 +221,22 @@ public class Subsonic {
         }
     }
 
+    /** Subsonic returns `starred` as an ISO timestamp string (or true/false); treat any non-empty value as starred. */
+    private static boolean isStarred(Object v) {
+        if (v instanceof Boolean) return (Boolean) v;
+        return v instanceof String && !((String) v).isEmpty();
+    }
+
+    /** Star or unstar a song on the server. */
+    public void setStar(String id, boolean starred) throws Exception {
+        call(starred ? "star" : "unstar", "id", id);
+    }
+
+    /** Set a song's 1-5 user rating (0 clears it). */
+    public void setRating(String id, int rating) throws Exception {
+        call("setRating", "id", id, "rating", String.valueOf(rating));
+    }
+
     private List<Row> songRows(JSONArray a) throws Exception {
         List<Row> out = new ArrayList<>();
         for (int i = 0; i < a.length(); i++) {
@@ -230,6 +248,8 @@ public class Subsonic {
             r.artist = o.optString("artist", "");
             r.album = o.optString("album", "");
             r.suffix = o.optString("suffix", "");
+            r.starred = isStarred(o.opt("starred"));
+            r.rating = o.optInt("userRating", 0);
             out.add(r);
         }
         return out;

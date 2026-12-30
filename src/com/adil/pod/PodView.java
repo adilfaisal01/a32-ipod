@@ -544,6 +544,10 @@ public final class PodView extends View {
             return out;
         }
 
+        Subsonic.Row currentRow() {
+            return (qidx >= 0 && qidx < queue.size()) ? queue.get(qidx) : null;
+        }
+
         void playAt(int i) {
             if (queue.isEmpty()) return;
             qidx = ((i % queue.size()) + queue.size()) % queue.size();
@@ -705,6 +709,7 @@ public final class PodView extends View {
     private String bubbleLetter = "";
     private boolean centerHeld;
     private int centerPointerId = -1, wheelPointerId = -1;
+    private int rateTap = -1;
     private final Runnable centerHold = new Runnable() {
         @Override public void run() {
             if (!centerDown || rotated) return;
@@ -757,6 +762,8 @@ public final class PodView extends View {
             o.put("artist", r.artist == null ? "" : r.artist);
             o.put("album", r.album == null ? "" : r.album);
             o.put("suffix", r.suffix == null ? "" : r.suffix);
+            o.put("starred", r.starred);
+            o.put("rating", r.rating);
             a.put(o);
         }
         return a;
@@ -771,6 +778,8 @@ public final class PodView extends View {
             r.artist = o.optString("artist", "");
             r.album = o.optString("album", "");
             r.suffix = o.optString("suffix", "");
+            r.starred = o.optBoolean("starred", false);
+            r.rating = o.optInt("rating", 0);
             out.add(r);
         }
         return out;
@@ -1209,7 +1218,16 @@ public final class PodView extends View {
             p.setColor(sel ? 0xFFFFFFFF : 0xFF111111);
             p.setTextAlign(Paint.Align.LEFT);
             float base = top + rowH * 0.66f;
-            c.drawText(fit(r.title, (x1 - x0) - (r.sub != null ? 52 * d : 0)), x0, base, p);
+            float reserve = (r.sub != null ? 52 * d : 0) + (r.starred ? 20 * d : 0);
+            c.drawText(fit(r.title, (x1 - x0) - reserve), x0, base, p);
+            if (r.starred) {
+                p.setTextSize(14 * d);
+                p.setTextAlign(Paint.Align.RIGHT);
+                p.setColor(sel ? 0xFFFFE082 : 0xFFD4A000);
+                p.setTypeface(Typeface.DEFAULT);
+                c.drawText("★", x1 - (r.sub != null ? 52 * d : 0) - 4 * d, base, p);
+                p.setTextSize(16 * d);
+            }
             if (r.sub != null && !r.sub.isEmpty()) {
                 p.setTextSize(12 * d);
                 p.setTextAlign(Paint.Align.RIGHT);
@@ -1219,12 +1237,39 @@ public final class PodView extends View {
         }
     }
 
+    private float npArtSize() {
+        float w = scrR - scrL;
+        return Math.min(w - 56 * d, (scrB - scrT) * 0.50f);
+    }
+
+    private float npStarY() {
+        float ay = scrT + 12 * d;
+        return ay + npArtSize() + 28 * d + 56 * d;
+    }
+
+    private int ratingTapAt(float x, float y) {
+        if (!"nowplaying".equals(top().kind) || E.qidx < 0 || E.queue.isEmpty()) return -1;
+        float sy = npStarY();
+        if (y < sy - 26 * d || y > sy + 12 * d) return -1;
+        float mid = (scrL + scrR) / 2f;
+        float slot = 18 * d, gap = 14 * d;
+        float total = 6 * slot + gap;
+        float sx = mid - total / 2f;
+        if (x >= sx && x <= sx + slot) return 0;
+        float rx = sx + slot + gap;
+        for (int k = 1; k <= 5; k++) {
+            float x0 = rx + (k - 1) * slot;
+            if (x >= x0 && x <= x0 + slot) return k;
+        }
+        return -1;
+    }
+
     private void drawNowPlaying(Canvas c) {
         float w = scrR - scrL;
         float mid = (scrL + scrR) / 2f;
         float contentTop = scrT;
         float pillTop = contentTop + 6 * d, pillH = 22 * d;
-        float artS = Math.min(w - 56 * d, (scrB - contentTop) * 0.56f);
+        float artS = npArtSize();
         float ax = mid - artS / 2f, ay = contentTop + 12 * d;
 
         if (E.art != null) {
@@ -1260,6 +1305,25 @@ public final class PodView extends View {
         c.drawText(fit(E.curArtist, w - 24 * d), mid, ty + 22 * d, p);
         p.setTextSize(12 * d); p.setColor(0xFF777777);
         c.drawText(fit(E.curAlbum, w - 24 * d), mid, ty + 40 * d, p);
+
+        Subsonic.Row cur = E.currentRow();
+        if (cur != null) {
+            float sy = npStarY();
+            float slot = 18 * d, gap = 14 * d;
+            float total = 6 * slot + gap;
+            float sx = mid - total / 2f;
+            p.setStyle(Paint.Style.FILL);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(14 * d);
+            p.setColor(cur.starred ? 0xFFE0A800 : 0xFFAAAAAA);
+            c.drawText(cur.starred ? "★" : "☆", sx + slot / 2f, sy, p);
+            float rx = sx + slot + gap;
+            for (int k = 1; k <= 5; k++) {
+                p.setColor(k <= cur.rating ? 0xFFE0A800 : 0xFFAAAAAA);
+                c.drawText(k <= cur.rating ? "★" : "☆", rx + (k - 1) * slot + slot / 2f, sy, p);
+            }
+        }
 
         drawModePill(c, "Shuffle", scrL + 8 * d, pillTop, pillH, E.shuffleOn, false);
         String repLabel = E.repeatMode == 2 ? "Repeat 1" : E.repeatMode == 1 ? "Repeat All" : "Repeat Off";
@@ -1511,6 +1575,8 @@ public final class PodView extends View {
                 centerPointerId = -1;
                 wheelPointerId = -1;
                 ui.removeCallbacks(centerHold);
+                rateTap = ratingTapAt(e.getX(), e.getY());
+                if (rateTap >= 0) { wheelDown = centerDown = false; return true; }
                 modeTap = modeTapAt(e.getX(), e.getY());
                 if (modeTap != 0) { wheelDown = centerDown = false; return true; }
                 stripTap = !"nowplaying".equals(top().kind) && inStrip(e.getX(), e.getY());
@@ -1596,6 +1662,12 @@ public final class PodView extends View {
                 return true;
             case MotionEvent.ACTION_UP:
                 ui.removeCallbacks(centerHold);
+                if (rateTap >= 0) {
+                    int k = rateTap;
+                    rateTap = -1;
+                    handleRatingTap(k);
+                    return true;
+                }
                 if (modeTap != 0) {
                     int m = modeTap;
                     modeTap = 0;
@@ -1640,6 +1712,7 @@ public final class PodView extends View {
                 modeTap = 0;
                 scrubbing = false;
                 scrubPos = -1;
+                rateTap = -1;
                 return true;
         }
         return true;
@@ -1930,6 +2003,45 @@ public final class PodView extends View {
                 ui.post(() -> toast("Added album to On-The-Go"));
             } catch (Exception ex) {
                 ui.post(() -> toast("On-The-Go failed: " + ex.getMessage()));
+            }
+        });
+    }
+
+    private void applySongFlags(String id, boolean starred, int rating) {
+        if (id == null) return;
+        for (Subsonic.Row r : E.queue) if (id.equals(r.id)) { r.starred = starred; r.rating = rating; }
+        for (Subsonic.Row r : E.baseQueue) if (id.equals(r.id)) { r.starred = starred; r.rating = rating; }
+        for (Screen s : stack)
+            for (Subsonic.Row r : s.rows) if (id.equals(r.id)) { r.starred = starred; r.rating = rating; }
+        E.saveQueueState();
+        invalidate();
+    }
+
+    private void handleRatingTap(final int k) {
+        final Subsonic.Row cur = E.currentRow();
+        if (cur == null) return;
+        final String id = cur.id;
+        final boolean oldStar = cur.starred;
+        final int oldRating = cur.rating;
+        final boolean newStar;
+        final int newRating;
+        if (k == 0) {
+            newStar = !oldStar; newRating = oldRating;
+        } else {
+            newStar = oldStar; newRating = oldRating == k ? 0 : k;
+        }
+        feedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        applySongFlags(id, newStar, newRating);
+        final Subsonic a = api;
+        E.pool.execute(() -> {
+            try {
+                if (k == 0) a.setStar(id, newStar);
+                else a.setRating(id, newRating);
+            } catch (Exception ex) {
+                ui.post(() -> {
+                    applySongFlags(id, oldStar, oldRating);
+                    toast("Rate failed: " + ex.getMessage());
+                });
             }
         });
     }
