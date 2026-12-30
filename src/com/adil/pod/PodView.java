@@ -578,9 +578,6 @@ public final class PodView extends View {
                 && y >= barY - 22 * d && y <= barY + 18 * d;
     }
 
-    /** Seek from a MediaSession/headset request; clamped and guarded like the bar drag. */
-    private void seekToMs(int ms) { E.seekToMs(ms); }
-
     /** Move the progress bar to the finger and (throttled) seek the player. */
     private void scrubAt(float x) {
         int dur = durationMs();
