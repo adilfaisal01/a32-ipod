@@ -1,0 +1,5 @@
+# Pod config — copy to pod.conf and fill in.
+# On the phone: /sdcard/Android/data/com.adil.pod/files/pod.conf
+server=http://192.168.1.10:4533
+user=your-subsonic-user
+pass=your-subsonic-password

@@ -1,0 +1,7 @@
+build/
+pod.conf
+*.apk
+*.idsig
+sdk/
+local.properties
+.DS_Store
