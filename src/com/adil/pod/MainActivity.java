@@ -4,6 +4,7 @@ package com.adil.pod;
 import android.app.Activity;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 
@@ -35,6 +36,14 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         pod.menuClick();
+    }
+
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            int dir = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? -1 : 1;
+            if (pod != null && pod.handleVolumeKey(dir)) return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     /** Config comes from Android/data/com.adil.pod/files/pod.conf (server=, user=, pass=). */

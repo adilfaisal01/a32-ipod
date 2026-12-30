@@ -383,6 +383,14 @@ public class PodView extends View {
         else select();
     }
 
+    /** Volume rocker: scrolls lists (physical wheel!) but is real volume on Now Playing. */
+    public boolean handleVolumeKey(int dir) {
+        Screen s = top();
+        if ("nowplaying".equals(s.kind)) return false;   // let the system change volume
+        wheelStep(dir);
+        return true;
+    }
+
     public void menuClick() {
         if (stack.size() > 1) { stack.remove(stack.size() - 1); invalidate(); }
     }
