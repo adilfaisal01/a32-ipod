@@ -62,28 +62,209 @@ public final class PodView extends View {
     private Subsonic api;
     private final List<Screen> stack = new ArrayList<>();
 
-    private final MediaPlayer mp = new MediaPlayer();
-    private final ExecutorService pool = Executors.newFixedThreadPool(3);
-    private final Handler ui = new Handler(Looper.getMainLooper());
-
-    private List<Subsonic.Row> queue = new ArrayList<>();
-    private int qidx = -1;
-    private boolean prepared = false;
-    private String curTitle = "", curArtist = "", curAlbum = "", curCover = null;
-    private Bitmap art;
-    private static class ArtCache extends LinkedHashMap<String, Bitmap> {
-        private static final long serialVersionUID = 1L;
-        ArtCache() { super(8, 0.75f, true); }
-        @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > 12; }
-    }
-    private final Map<String, Bitmap> artCache = new ArtCache();
-
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    private MediaSession session;
-    private NotificationManager nm;
-    private long lastSync;
-    private static final String CH = "pod";
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    /** Process-wide playback state: survives activity recreation so the live player is reused. */
+    private static final class Engine {
+        final MediaPlayer mp = new MediaPlayer();
+        final ExecutorService pool = Executors.newFixedThreadPool(3);
+        final Handler ui = new Handler(Looper.getMainLooper());
+
+        List<Subsonic.Row> queue = new ArrayList<>();
+        int qidx = -1;
+        boolean prepared = false;
+        String curTitle = "", curArtist = "", curAlbum = "", curCover = null;
+        Bitmap art;
+        private static class ArtCache extends LinkedHashMap<String, Bitmap> {
+            private static final long serialVersionUID = 1L;
+            ArtCache() { super(8, 0.75f, true); }
+            @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > 12; }
+        }
+        final Map<String, Bitmap> artCache = new ArtCache();
+
+        Context appCtx;
+        Subsonic api;
+        PodView view;
+        MediaSession session;
+        NotificationManager nm;
+        long lastSync;
+        static final String CH = "pod";
+
+        void ensureInit(Context ctx) {
+            if (appCtx != null) return;
+            appCtx = ctx.getApplicationContext();
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            mp.setOnPreparedListener(m -> {
+                prepared = true;
+                try { m.start(); } catch (Exception e) { prepared = false; }
+                notifyChanged(); syncSession();
+            });
+            mp.setOnCompletionListener(m -> {
+                if (qidx + 1 < queue.size()) playAt(qidx + 1);
+                else { prepared = false; notifyChanged(); }
+            });
+            mp.setOnErrorListener((m, what, extra) -> { prepared = false; notifyChanged(); return true; });
+            mp.setOnSeekCompleteListener(m -> { notifyChanged(); syncSession(); });
+            try { mp.setWakeMode(appCtx, android.os.PowerManager.PARTIAL_WAKE_LOCK); } catch (Exception ignored) { }
+            setupSession();
+        }
+
+        void notifyChanged() { PodView v = view; if (v != null) v.invalidate(); }
+
+        private void setupSession() {
+            nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel c = new NotificationChannel(CH, "Playback", NotificationManager.IMPORTANCE_LOW);
+                c.setShowBadge(false);
+                nm.createNotificationChannel(c);
+            }
+            session = new MediaSession(appCtx, "Pod");
+            session.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { sessionPlay(); }
+                @Override public void onPause() { sessionPause(); }
+                @Override public void onSkipToNext() { skip(1); }
+                @Override public void onSkipToPrevious() { skip(-1); }
+                @Override public void onSeekTo(long pos) { seekToMs((int) pos); }
+            });
+            session.setActive(true);
+        }
+
+        private void sessionPlay() {
+            try { if (!mp.isPlaying() && prepared) mp.start(); } catch (Exception ignored) { }
+            notifyChanged(); syncSession();
+        }
+
+        private void sessionPause() {
+            try { if (mp.isPlaying()) mp.pause(); } catch (Exception ignored) { }
+            notifyChanged(); syncSession();
+        }
+
+        boolean isPlaying() {
+            try { return mp.isPlaying(); } catch (Exception ignored) { return false; }
+        }
+
+        int durationMs() {
+            try { return (prepared || mp.isPlaying()) ? Math.max(0, mp.getDuration()) : 0; }
+            catch (Exception e) { return 0; }
+        }
+
+        int positionMs() {
+            try { return qidx >= 0 ? Math.max(0, mp.getCurrentPosition()) : 0; }
+            catch (Exception e) { return 0; }
+        }
+
+        @SuppressWarnings("deprecation")
+        void syncSession() {
+            if (session == null) return;
+            lastSync = SystemClock.uptimeMillis();
+            boolean playing = isPlaying();
+            int dur = durationMs();
+            int pos = positionMs();
+            if (dur < 0) dur = 0; if (pos < 0) pos = 0;
+            MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, curTitle == null ? "" : curTitle)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, curArtist == null ? "" : curArtist)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, curAlbum == null ? "" : curAlbum)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
+            if (art != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+            session.setMetadata(mb.build());
+            int state = playing ? PlaybackState.STATE_PLAYING
+                    : (prepared ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED);
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                            | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
+                            | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
+                    .setState(state, pos, 1f).build());
+            if (nm != null && qidx >= 0) {
+                try {
+                    Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                            ? new Notification.Builder(appCtx, CH)
+                            : new Notification.Builder(appCtx);   // pre-8.0: no channels
+                    Notification n = b
+                            .setSmallIcon(android.R.drawable.ic_media_play)
+                            .setContentTitle(curTitle)
+                            .setContentText(curArtist)
+                            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()))
+                            .setVisibility(Notification.VISIBILITY_PUBLIC)
+                            .setOngoing(playing)
+                            .build();
+                    nm.notify(1, n);
+                } catch (Exception ignored) { }
+            }
+        }
+
+        void playFrom(List<Subsonic.Row> rows, int i) {
+            queue = new ArrayList<>(rows);
+            playAt(i);
+        }
+
+        void playAt(int i) {
+            if (queue.isEmpty()) return;
+            qidx = ((i % queue.size()) + queue.size()) % queue.size();
+            Subsonic.Row r = queue.get(qidx);
+            curTitle = r.title;
+            curArtist = r.artist;
+            curAlbum = r.album;
+            curCover = r.cover;
+            art = curCover == null ? null : artCache.get(curCover);
+            if (art == null && curCover != null) loadArt(curCover);
+            prepared = false;
+            syncSession();
+            try {
+                mp.reset();
+                mp.setDataSource(appCtx, Uri.parse(api.streamUrl(r.id)));
+                mp.prepareAsync();
+            } catch (Exception e) { prepared = false; }
+            notifyChanged();
+        }
+
+        void loadArt(final String coverId) {
+            pool.execute(() -> {
+                try {
+                    HttpURLConnection c = (HttpURLConnection) URI.create(api.coverUrl(coverId, 512)).toURL().openConnection();
+                    c.setConnectTimeout(8000); c.setReadTimeout(15000);
+                    InputStream in = c.getInputStream();
+                    final Bitmap b = BitmapFactory.decodeStream(in);
+                    in.close();
+                    if (b != null) ui.post(() -> {
+                        artCache.put(coverId, b);
+                        if (coverId.equals(curCover)) { art = b; notifyChanged(); syncSession(); }
+                    });
+                } catch (Exception ignored) {}
+            });
+        }
+
+        void skip(int dir) {
+            if (queue.isEmpty()) return;
+            int next = qidx + dir;
+            if (next < 0) next = 0;
+            if (next >= queue.size()) next = queue.size() - 1;
+            if (next != qidx) playAt(next);
+        }
+
+        void toggle() {
+            if (qidx < 0) return;
+            try {
+                if (mp.isPlaying()) mp.pause();
+                else if (prepared) mp.start();
+            } catch (Exception ignored) { }
+            notifyChanged(); syncSession();
+        }
+
+        void seekToMs(int ms) {
+            int dur = durationMs();
+            if (!prepared || dur <= 0) return;
+            int target = Math.max(0, Math.min(dur, ms));
+            try { mp.seekTo(target); } catch (Exception ignored) { }
+            notifyChanged();
+            syncSession();
+        }
+    }
+    private static final Engine E = new Engine();
 
     private float d;
     private float scrL, scrT, scrR, scrB;
@@ -99,26 +280,14 @@ public final class PodView extends View {
     public PodView(Context ctx) {
         super(ctx);
         setFocusable(true);
-        mp.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
-        mp.setOnPreparedListener(m -> {
-            prepared = true;
-            try { m.start(); } catch (Exception e) { prepared = false; }
-            invalidate(); syncSession();
-        });
-        mp.setOnCompletionListener(m -> {
-            if (qidx + 1 < queue.size()) playAt(qidx + 1);
-            else { prepared = false; invalidate(); }
-        });
-        mp.setOnErrorListener((m, what, extra) -> { prepared = false; invalidate(); return true; });
-        mp.setOnSeekCompleteListener(m -> { invalidate(); syncSession(); });
-        try { mp.setWakeMode(ctx.getApplicationContext(), android.os.PowerManager.PARTIAL_WAKE_LOCK); } catch (Exception ignored) { }
+        E.ensureInit(ctx);
     }
 
     public void start(Subsonic api) {
+        E.ensureInit(getContext());
+        E.api = api;
+        E.view = this;
         this.api = api;
-        setupSession();
         Screen root = new Screen("root", "iPod");
         root.rows.add(new Subsonic.Row("music", "Music", null, null));
         root.rows.add(new Subsonic.Row("playlists", "Playlists", null, null));
@@ -129,76 +298,7 @@ public final class PodView extends View {
         invalidate();
     }
 
-    private void setupSession() {
-        Context ctx = getContext();
-        nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null && Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel c = new NotificationChannel(CH, "Playback", NotificationManager.IMPORTANCE_LOW);
-            c.setShowBadge(false);
-            nm.createNotificationChannel(c);
-        }
-        session = new MediaSession(ctx, "Pod");
-        session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { sessionPlay(); }
-            @Override public void onPause() { sessionPause(); }
-            @Override public void onSkipToNext() { skip(1); }
-            @Override public void onSkipToPrevious() { skip(-1); }
-            @Override public void onSeekTo(long pos) { seekToMs((int) pos); }
-        });
-        session.setActive(true);
-    }
-
-    private void sessionPlay() {
-        try { if (!mp.isPlaying() && prepared) mp.start(); } catch (Exception ignored) { }
-        invalidate(); syncSession();
-    }
-
-    private void sessionPause() {
-        try { if (mp.isPlaying()) mp.pause(); } catch (Exception ignored) { }
-        invalidate(); syncSession();
-    }
-
-    @SuppressWarnings("deprecation")
-    private void syncSession() {
-        if (session == null) return;
-        lastSync = SystemClock.uptimeMillis();
-        boolean playing = false;
-        try { playing = mp.isPlaying(); } catch (Exception ignored) { }
-        int dur = 0, pos = 0;
-        dur = durationMs();
-        pos = displayPositionMs();
-        if (dur < 0) dur = 0; if (pos < 0) pos = 0;
-        MediaMetadata.Builder mb = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, curTitle == null ? "" : curTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, curArtist == null ? "" : curArtist)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, curAlbum == null ? "" : curAlbum)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
-        if (art != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
-        session.setMetadata(mb.build());
-        int state = playing ? PlaybackState.STATE_PLAYING
-                : (prepared ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED);
-        session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
-                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
-                .setState(state, pos, 1f).build());
-        if (nm != null && qidx >= 0) {
-            try {
-                Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                        ? new Notification.Builder(getContext(), CH)
-                        : new Notification.Builder(getContext());   // pre-8.0: no channels
-                Notification n = b
-                        .setSmallIcon(android.R.drawable.ic_media_play)
-                        .setContentTitle(curTitle)
-                        .setContentText(curArtist)
-                        .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()))
-                        .setVisibility(Notification.VISIBILITY_PUBLIC)
-                        .setOngoing(playing)
-                        .build();
-                nm.notify(1, n);
-            } catch (Exception ignored) { }
-        }
-    }
+    private void syncSession() { E.syncSession(); }
 
     private Screen top() { return stack.get(stack.size() - 1); }
 
@@ -246,15 +346,9 @@ public final class PodView extends View {
         return text.substring(0, Math.max(0, n)) + "…";
     }
 
-    private int durationMs() {
-        try { return (prepared || mp.isPlaying()) ? Math.max(0, mp.getDuration()) : 0; }
-        catch (Exception e) { return 0; }
-    }
+    private int durationMs() { return E.durationMs(); }
 
-    private int positionMs() {
-        try { return qidx >= 0 ? Math.max(0, mp.getCurrentPosition()) : 0; }
-        catch (Exception e) { return 0; }
-    }
+    private int positionMs() { return E.positionMs(); }
 
     /** Position to display: the drag target while scrubbing, else the player's. */
     private int displayPositionMs() {
@@ -275,7 +369,7 @@ public final class PodView extends View {
         p.setTextAlign(Paint.Align.LEFT);
         c.drawText("♪", scrL + 10 * d, stripTop + 18 * d, p);
 
-        if (qidx < 0) {
+        if (E.qidx < 0) {
             p.setTypeface(Typeface.DEFAULT);
             p.setTextSize(11 * d);
             p.setColor(0xFF999999);
@@ -284,12 +378,12 @@ public final class PodView extends View {
             p.setTypeface(Typeface.DEFAULT_BOLD);
             p.setTextSize(12 * d);
             p.setColor(0xFF111111);
-            c.drawText(fit(curTitle, x1 - x0), x0, stripTop + 14 * d, p);
+            c.drawText(fit(E.curTitle, x1 - x0), x0, stripTop + 14 * d, p);
 
             p.setTypeface(Typeface.DEFAULT);
             p.setTextSize(9.5f * d);
             p.setColor(0xFF777777);
-            c.drawText(fit(curArtist, x1 - x0), x0, stripTop + 26 * d, p);
+            c.drawText(fit(E.curArtist, x1 - x0), x0, stripTop + 26 * d, p);
 
             int dur = durationMs();
             if (dur > 0) {
@@ -372,9 +466,9 @@ public final class PodView extends View {
         float artS = Math.min(w - 56 * d, (scrB - contentTop) * 0.56f);
         float ax = mid - artS / 2f, ay = contentTop + 12 * d;
 
-        if (art != null) {
+        if (E.art != null) {
             p.setStyle(Paint.Style.FILL);
-            c.drawBitmap(art, null, new RectF(ax, ay, ax + artS, ay + artS), p);
+            c.drawBitmap(E.art, null, new RectF(ax, ay, ax + artS, ay + artS), p);
         } else {
             p.setStyle(Paint.Style.FILL); p.setColor(0xFFE6E6E6);
             c.drawRect(ax, ay, ax + artS, ay + artS, p);
@@ -385,16 +479,16 @@ public final class PodView extends View {
         float ty = ay + artS + 28 * d;
         p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextSize(17 * d);
         p.setColor(0xFF111111); p.setTextAlign(Paint.Align.CENTER);
-        c.drawText(fit(curTitle, w - 24 * d), mid, ty, p);
+        c.drawText(fit(E.curTitle, w - 24 * d), mid, ty, p);
         p.setTypeface(Typeface.DEFAULT); p.setTextSize(14 * d);
         p.setColor(0xFF333333);
-        c.drawText(fit(curArtist, w - 24 * d), mid, ty + 22 * d, p);
+        c.drawText(fit(E.curArtist, w - 24 * d), mid, ty + 22 * d, p);
         p.setTextSize(12 * d); p.setColor(0xFF777777);
-        c.drawText(fit(curAlbum, w - 24 * d), mid, ty + 40 * d, p);
+        c.drawText(fit(E.curAlbum, w - 24 * d), mid, ty + 40 * d, p);
 
-        if (qidx >= 0 && !queue.isEmpty()) {
+        if (E.qidx >= 0 && !E.queue.isEmpty()) {
             p.setTextSize(11 * d); p.setColor(0xFF777777); p.setTextAlign(Paint.Align.RIGHT);
-            c.drawText((qidx + 1) + " of " + queue.size(), scrR - 12 * d, contentTop + 16 * d, p);
+            c.drawText((E.qidx + 1) + " of " + E.queue.size(), scrR - 12 * d, contentTop + 16 * d, p);
         }
 
         int dur = durationMs();
@@ -459,7 +553,7 @@ public final class PodView extends View {
     private void drawPlayPause(Canvas c, float cy) {
         float s = wr * 0.075f;
         p.setStyle(Paint.Style.FILL); p.setColor(0xFF555555);
-        if (mp.isPlaying()) {
+        if (E.isPlaying()) {
             c.drawRect(wcx - s * 0.70f, cy - s, wcx - s * 0.20f, cy + s, p);
             c.drawRect(wcx + s * 0.20f, cy - s, wcx + s * 0.70f, cy + s, p);
         } else {
@@ -485,19 +579,12 @@ public final class PodView extends View {
     }
 
     /** Seek from a MediaSession/headset request; clamped and guarded like the bar drag. */
-    private void seekToMs(int ms) {
-        int dur = durationMs();
-        if (!prepared || dur <= 0) return;
-        int target = Math.max(0, Math.min(dur, ms));
-        try { mp.seekTo(target); } catch (Exception ignored) { }
-        invalidate();
-        syncSession();
-    }
+    private void seekToMs(int ms) { E.seekToMs(ms); }
 
     /** Move the progress bar to the finger and (throttled) seek the player. */
     private void scrubAt(float x) {
         int dur = durationMs();
-        if (dur <= 0 || !prepared) return;
+        if (dur <= 0 || !E.prepared) return;
         float f = (x - barL) / (barR - barL);
         f = Math.max(0f, Math.min(1f, f));
         int target = Math.round(f * dur);
@@ -506,14 +593,14 @@ public final class PodView extends View {
         long now = SystemClock.uptimeMillis();
         if (now - lastScrubSeek > 150) {
             lastScrubSeek = now;
-            try { mp.seekTo(target); } catch (Exception ignored) { }
+            try { E.mp.seekTo(target); } catch (Exception ignored) { }
             syncSession();
         }
         invalidate();
     }
 
     private void openNowPlaying() {
-        if (qidx < 0 || "nowplaying".equals(top().kind)) return;
+        if (E.qidx < 0 || "nowplaying".equals(top().kind)) return;
         stack.add(new Screen("nowplaying", "Now Playing"));
         invalidate();
     }
@@ -525,7 +612,7 @@ public final class PodView extends View {
             case MotionEvent.ACTION_DOWN:
                 stripTap = !"nowplaying".equals(top().kind) && inStrip(e.getX(), e.getY());
                 if (stripTap) { wheelDown = centerDown = false; return true; }
-                if ("nowplaying".equals(top().kind) && qidx >= 0 && inSeekBar(e.getX(), e.getY())) {
+                if ("nowplaying".equals(top().kind) && E.qidx >= 0 && inSeekBar(e.getX(), e.getY())) {
                     scrubbing = true;
                     wheelDown = centerDown = false;
                     lastScrubSeek = 0;
@@ -562,7 +649,7 @@ public final class PodView extends View {
                     int target = scrubPos;
                     scrubPos = -1;
                     if (target >= 0) {
-                        try { mp.seekTo(target); } catch (Exception ignored) { }
+                        try { E.mp.seekTo(target); } catch (Exception ignored) { }
                         syncSession();
                     }
                     invalidate();
@@ -726,7 +813,7 @@ public final class PodView extends View {
     private void load(final Screen s, final Load work) {
         s.loading = true;
         invalidate();
-        pool.execute(() -> {
+        E.pool.execute(() -> {
             String err = null;
             try { work.run(); }
             catch (Exception ex) { err = ex.getMessage() == null ? ex.toString() : ex.getMessage(); }
@@ -741,70 +828,20 @@ public final class PodView extends View {
 
     // ---------------- playback ----------------
     private void playFrom(Screen s, int i) {
-        queue = new ArrayList<>(s.rows);
         if (!"nowplaying".equals(top().kind)) stack.add(new Screen("nowplaying", "Now Playing"));
-        playAt(i);
+        E.playFrom(s.rows, i);
     }
 
-    private void playAt(int i) {
-        if (queue.isEmpty()) return;
-        qidx = ((i % queue.size()) + queue.size()) % queue.size();
-        Subsonic.Row r = queue.get(qidx);
-        curTitle = r.title;
-        curArtist = r.artist;
-        curAlbum = r.album;
-        curCover = r.cover;
-        art = curCover == null ? null : artCache.get(curCover);
-        if (art == null && curCover != null) loadArt(curCover);
-        prepared = false;
-        syncSession();
-        try {
-            mp.reset();
-            mp.setDataSource(getContext(), Uri.parse(api.streamUrl(r.id)));
-            mp.prepareAsync();
-        } catch (Exception e) { prepared = false; }
-        invalidate();
-    }
+    private void skip(int dir) { E.skip(dir); }
 
-    private void loadArt(final String coverId) {
-        pool.execute(() -> {
-            try {
-                HttpURLConnection c = (HttpURLConnection) URI.create(api.coverUrl(coverId, 512)).toURL().openConnection();
-                c.setConnectTimeout(8000); c.setReadTimeout(15000);
-                InputStream in = c.getInputStream();
-                final Bitmap b = BitmapFactory.decodeStream(in);
-                in.close();
-                if (b != null) ui.post(() -> {
-                    artCache.put(coverId, b);
-                    if (coverId.equals(curCover)) { art = b; invalidate(); syncSession(); }
-                });
-            } catch (Exception ignored) {}
-        });
-    }
-
-    private void skip(int dir) {
-        if (queue.isEmpty()) return;
-        int next = qidx + dir;
-        if (next < 0) next = 0;
-        if (next >= queue.size()) next = queue.size() - 1;
-        if (next != qidx) playAt(next);
-    }
-
-    private void playPauseClick() {
-        if (qidx < 0) return;
-        try {
-            if (mp.isPlaying()) mp.pause();
-            else if (prepared) mp.start();
-        } catch (Exception ignored) { }
-        invalidate(); syncSession();
-    }
+    private void playPauseClick() { E.toggle(); }
 
     // ---------------- ticker ----------------
     private class Ticker implements Runnable {
         @Override public void run() {
             if (isAttachedToWindow()) {
                 invalidate();
-                if (qidx >= 0 && SystemClock.uptimeMillis() - lastSync > 1000) syncSession();
+                if (E.qidx >= 0 && SystemClock.uptimeMillis() - E.lastSync > 1000) syncSession();
                 ui.postDelayed(this, 500);
             }
         }
@@ -813,11 +850,13 @@ public final class PodView extends View {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        E.view = this;
         ui.postDelayed(ticker, 500);
     }
 
     @Override protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (E.view == this) E.view = null;
         ui.removeCallbacks(ticker);
     }
 }
