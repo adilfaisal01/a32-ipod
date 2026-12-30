@@ -1,0 +1,14 @@
+{
+  "lsp": {
+    "jdtls": {
+      "settings": {
+        "java": {
+          "project": {
+            "sourcePaths": ["src"],
+            "referencedLibraries": ["sdk/platforms/android-34/android.jar"]
+          }
+        }
+      }
+    }
+  }
+}

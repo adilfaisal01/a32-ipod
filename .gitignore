@@ -2,6 +2,6 @@ build/
 pod.conf
 *.apk
 *.idsig
-sdk/
+sdk
 local.properties
 .DS_Store

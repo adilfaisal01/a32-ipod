@@ -17,6 +17,8 @@ No test or lint step — compilation is the check:
 
 `build.sh` finds the SDK via `$ANDROID_SDK_ROOT`, `$ANDROID_HOME`, `./sdk`, then `../sdk`, and requires `platforms/android-34/android.jar` and `build-tools/35.0.0`. On a phone: `adb install -r build/pod.apk`.
 
+Lint/typecheck: `javac -Xlint:all` against `android.jar` is clean — `javac --release 17 -Xlint:all -Xlint:-options -classpath "$SDK/platforms/android-34/android.jar" -d <tmp> $(find src <gen-from-aapt2> -name '*.java')`. Editor diagnostics: `.zed/settings.json` gives Zed's jdtls `java.project.sourcePaths: ["src"]` and `referencedLibraries: ["sdk/platforms/android-34/android.jar"]`; the path resolves through the gitignored `./sdk` symlink (`ln -sfn <Android SDK> sdk`). `.pi-lens.json` disables pi-lens's classpath-less `javac` runner, which otherwise emits bogus "package android does not exist" errors on this no-gradle project. Restart the language server after changing `.zed/settings.json`.
+
 ## Rules
 
 - Plain Java only: no gradle, no AndroidX, no third-party libraries (the only JSON dependency is `org.json` from `android.jar`). APK stays ~29 KB.
