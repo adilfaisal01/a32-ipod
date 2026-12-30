@@ -86,11 +86,13 @@ public class PodView extends View {
 
     private float d;
     private float scrL, scrT, scrR, scrB;
-    private float stripH;
+    private float stripH, barL, barR, barY;
     private float wcx, wcy, wr, winner;
 
     // touch state
-    private boolean wheelDown, centerDown, rotated, stripTap;
+    private boolean wheelDown, centerDown, rotated, stripTap, scrubbing;
+    private int scrubPos = -1;
+    private long lastScrubSeek;
     private double lastAng, accum;
 
     public PodView(Context ctx) {
@@ -109,6 +111,7 @@ public class PodView extends View {
             else { prepared = false; invalidate(); }
         });
         mp.setOnErrorListener((m, what, extra) -> { prepared = false; invalidate(); return true; });
+        mp.setOnSeekCompleteListener(m -> { invalidate(); syncSession(); });
         try { mp.setWakeMode(ctx.getApplicationContext(), android.os.PowerManager.PARTIAL_WAKE_LOCK); } catch (Exception ignored) { }
     }
 
@@ -139,6 +142,7 @@ public class PodView extends View {
             @Override public void onPause() { sessionPause(); }
             @Override public void onSkipToNext() { skip(1); }
             @Override public void onSkipToPrevious() { skip(-1); }
+            @Override public void onSeekTo(long pos) { seekToMs((int) pos); }
         });
         session.setActive(true);
     }
@@ -160,7 +164,7 @@ public class PodView extends View {
         try { playing = mp.isPlaying(); } catch (Exception ignored) { }
         int dur = 0, pos = 0;
         dur = durationMs();
-        pos = positionMs();
+        pos = displayPositionMs();
         if (dur < 0) dur = 0; if (pos < 0) pos = 0;
         MediaMetadata.Builder mb = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, curTitle == null ? "" : curTitle)
@@ -174,7 +178,7 @@ public class PodView extends View {
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                         | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
-                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
                 .setState(state, pos, 1f).build());
         if (nm != null && qidx >= 0) {
             try {
@@ -203,6 +207,7 @@ public class PodView extends View {
         scrL = pad; scrR = w - pad; scrT = 26 * d;
         scrB = scrT + (scrR - scrL) * 0.74f;
         stripH = 32 * d;
+        barL = scrL + 26 * d; barR = scrR - 26 * d; barY = scrB - 30 * d;
         float top = scrB + 16 * d;
         float avail = h - top - 16 * d;
         wr = Math.min(w * 0.40f, avail / 2f - 6 * d);
@@ -250,6 +255,11 @@ public class PodView extends View {
         catch (Exception e) { return 0; }
     }
 
+    /** Position to display: the drag target while scrubbing, else the player's. */
+    private int displayPositionMs() {
+        return (scrubbing && scrubPos >= 0) ? scrubPos : positionMs();
+    }
+
     /** Persistent top strip: current song, artist and a mini progress line. */
     private void drawNowPlayingStrip(Canvas c) {
         float x0 = scrL + 28 * d, x1 = scrR - 12 * d;
@@ -282,7 +292,7 @@ public class PodView extends View {
 
             int dur = durationMs();
             if (dur > 0) {
-                int pos = positionMs();
+                int pos = displayPositionMs();
                 float f = Math.min(1f, Math.max(0f, pos / (float) dur));
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0xFFD0D0D0);
@@ -387,18 +397,20 @@ public class PodView extends View {
         }
 
         int dur = durationMs();
-        int pos = positionMs();
-        float barL = scrL + 26 * d, barR = scrR - 26 * d, barY = scrB - 30 * d;
+        int pos = displayPositionMs();
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFFD0D0D0); c.drawRect(barL, barY, barR, barY + 4 * d, p);
         if (dur > 0) {
             float f = Math.min(1f, Math.max(0f, pos / (float) dur));
-            p.setColor(0xFF222222); c.drawRect(barL, barY, barL + (barR - barL) * f, barY + 4 * d, p);
+            p.setColor(0xFF222222);
+            c.drawRect(barL, barY, barL + (barR - barL) * f, barY + 4 * d, p);
+            p.setColor(scrubbing ? 0xFF000000 : 0xFF222222);
+            c.drawCircle(barL + (barR - barL) * f, barY + 2 * d, (scrubbing ? 8f : 6f) * d, p);
         }
         p.setTextSize(11 * d); p.setColor(0xFF666666);
-        p.setTextAlign(Paint.Align.LEFT); c.drawText(Subsonic.fmt(pos / 1000), barL, barY - 6 * d, p);
+        p.setTextAlign(Paint.Align.LEFT); c.drawText(Subsonic.fmt(pos / 1000), barL, barY - 8 * d, p);
         p.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("-" + Subsonic.fmt(Math.max(0, dur - pos) / 1000), barR, barY - 6 * d, p);
+        c.drawText("-" + Subsonic.fmt(Math.max(0, dur - pos) / 1000), barR, barY - 8 * d, p);
     }
 
     private void drawWheel(Canvas c) {
@@ -464,6 +476,39 @@ public class PodView extends View {
         return x >= scrL && x <= scrR && y >= scrT && y <= scrT + stripH;
     }
 
+    private boolean inSeekBar(float x, float y) {
+        return x >= barL - 10 * d && x <= barR + 10 * d
+                && y >= barY - 22 * d && y <= barY + 18 * d;
+    }
+
+    /** Seek from a MediaSession/headset request; clamped and guarded like the bar drag. */
+    private void seekToMs(int ms) {
+        int dur = durationMs();
+        if (!prepared || dur <= 0) return;
+        int target = Math.max(0, Math.min(dur, ms));
+        try { mp.seekTo(target); } catch (Exception ignored) { }
+        invalidate();
+        syncSession();
+    }
+
+    /** Move the progress bar to the finger and (throttled) seek the player. */
+    private void scrubAt(float x) {
+        int dur = durationMs();
+        if (dur <= 0 || !prepared) return;
+        float f = (x - barL) / (barR - barL);
+        f = Math.max(0f, Math.min(1f, f));
+        int target = Math.round(f * dur);
+        if (target == scrubPos) return;
+        scrubPos = target;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastScrubSeek > 150) {
+            lastScrubSeek = now;
+            try { mp.seekTo(target); } catch (Exception ignored) { }
+            syncSession();
+        }
+        invalidate();
+    }
+
     private void openNowPlaying() {
         if (qidx < 0 || "nowplaying".equals(top().kind)) return;
         stack.add(new Screen("nowplaying", "Now Playing"));
@@ -477,12 +522,20 @@ public class PodView extends View {
             case MotionEvent.ACTION_DOWN:
                 stripTap = inStrip(e.getX(), e.getY());
                 if (stripTap) { wheelDown = centerDown = false; return true; }
+                if ("nowplaying".equals(top().kind) && qidx >= 0 && inSeekBar(e.getX(), e.getY())) {
+                    scrubbing = true;
+                    wheelDown = centerDown = false;
+                    lastScrubSeek = 0;
+                    scrubAt(e.getX());
+                    return true;
+                }
                 centerDown = dist <= winner * 0.60f;
                 wheelDown = !centerDown && dist <= wr * 1.06;
                 lastAng = Math.atan2(dy, dx);
                 accum = 0; rotated = false;
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (scrubbing) { scrubAt(e.getX()); return true; }
                 if (wheelDown) {
                     double a = Math.atan2(dy, dx);
                     double del = a - lastAng;
@@ -500,6 +553,18 @@ public class PodView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                if (scrubbing) {
+                    scrubAt(e.getX());
+                    scrubbing = false;
+                    int target = scrubPos;
+                    scrubPos = -1;
+                    if (target >= 0) {
+                        try { mp.seekTo(target); } catch (Exception ignored) { }
+                        syncSession();
+                    }
+                    invalidate();
+                    return true;
+                }
                 if (stripTap) {
                     stripTap = false;
                     if (inStrip(e.getX(), e.getY())) {
@@ -513,6 +578,8 @@ public class PodView extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 wheelDown = centerDown = stripTap = false;
+                scrubbing = false;
+                scrubPos = -1;
                 return true;
         }
         return true;
