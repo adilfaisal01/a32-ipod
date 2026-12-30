@@ -46,7 +46,7 @@ If Android doesn't ask, open **Settings → Apps → Choose default apps → Hom
 
 ## 5. That's it — you're on the iPod
 
-The root menu: **Music** (Artists / Albums / Songs / Recently Added / Recently Played / Most Played / Starred / Genres / Random Albums), **Cover Flow**, **Playlists**, **Shuffle Songs**, **Now Playing**, **Downloaded**, **Podcasts**, **Radio**, **Settings**. Cover Flow flips through album art with the wheel; tapping the centre opens that album's songs. Songs are cached as they play and appear under **Downloaded** for offline listening. The in-app **Settings** screen has haptics, click sound, scroll speed, body colour (Silver / Graphite), a sleep timer, the cache limit, server re-setup and reload library.
+The root menu: **Music** (Artists / Albums / Songs / Recently Added / Recently Played / Most Played / Starred / Genres / Random Albums), **Cover Flow**, **Playlists**, **Shuffle Songs**, **Now Playing**, **Downloaded**, **Bookmarks**, **Podcasts**, **Radio**, **Settings**. Bookmarks shows the server's saved positions (tap one to resume); pausing a long audio track (over 10 minutes) saves its position automatically. Cover Flow flips through album art with the wheel; tapping the centre opens that album's songs. Songs are cached as they play and appear under **Downloaded** for offline listening. The in-app **Settings** screen has haptics, click sound, scroll speed, body colour (Silver / Graphite), a mobile bitrate cap (Off / 128 / 256 kbps on mobile data), a sleep timer, the cache limit, server re-setup and reload library.
 
 ![iPod root menu: Music highlighted, click wheel with MENU / prev / next / play](screenshots/onboarding/4-root.jpg)
 

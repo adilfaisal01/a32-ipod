@@ -30,6 +30,9 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.ToneGenerator;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -118,6 +121,7 @@ public final class PodView extends View {
         int playToken;
         boolean autoStartPaused;
         int autoSeekMs = -1;
+        int pendingStartSeekMs = -1;
         boolean pausedRestore;
         int pendingSeekMs = -1;
         long lastPosSave;
@@ -185,7 +189,9 @@ public final class PodView extends View {
         }
 
         private void sessionPause() {
-            try { if (mp.isPlaying()) mp.pause(); } catch (Exception ignored) { }
+            boolean wasPlaying = isPlaying();
+            try { if (wasPlaying) mp.pause(); } catch (Exception ignored) { }
+            if (wasPlaying) autoBookmarkIfLong();
             savePosition();
             notifyChanged(); syncSession();
         }
@@ -264,6 +270,11 @@ public final class PodView extends View {
                 saveQueueState();
                 playAt(i);
             }
+        }
+
+        void playFromSeek(List<Subsonic.Row> rows, int i, int seekMs) {
+            pendingStartSeekMs = Math.max(0, seekMs);
+            playFrom(rows, i);
         }
 
         void saveQueueState() {
@@ -426,6 +437,26 @@ public final class PodView extends View {
             return gb * 1024L * 1024L * 1024L;
         }
 
+        /** Mobile-data bitrate cap (kbps): 0 when off or when on Wi-Fi/Ethernet. */
+        int effectiveMaxBitRate() {
+            if (appCtx == null) return 0;
+            int cap = appCtx.getSharedPreferences("pod", Context.MODE_PRIVATE).getInt("mobileBitrate", 0);
+            if (cap <= 0) return 0;
+            boolean onWifi = false;
+            try {
+                ConnectivityManager cm = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null && Build.VERSION.SDK_INT >= 23) {
+                    Network n = cm.getActiveNetwork();
+                    if (n != null) {
+                        NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                        if (nc != null && (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                                || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) onWifi = true;
+                    }
+                }
+            } catch (Exception ignored) { }
+            return onWifi ? 0 : cap;
+        }
+
         private static byte[] readAll(File f) throws Exception {
             FileInputStream in = new FileInputStream(f);
             try {
@@ -566,13 +597,26 @@ public final class PodView extends View {
             autoSeekMs = -1;
             pausedRestore = startPaused;
             pendingSeekMs = startPaused ? startPos : -1;
+            if (pendingStartSeekMs >= 0) {
+                pendingSeekMs = pendingStartSeekMs;
+                pendingStartSeekMs = -1;
+            }
             savePositionOnPlay(startPaused ? startPos : 0);
             final long token = ++playToken;
             syncSession();
+            final int maxBr = effectiveMaxBitRate();
             try { mp.reset(); } catch (Exception ignored) { }
             if (r.externalUrl != null && !r.externalUrl.isEmpty()) {
                 try {
                     mp.setDataSource(appCtx, Uri.parse(r.externalUrl));
+                    mp.prepareAsync();
+                } catch (Exception e) { prepared = false; }
+                notifyChanged();
+                return;
+            }
+            if (r.durationMs >= 10 * 60 * 1000) {
+                try {
+                    mp.setDataSource(appCtx, Uri.parse(api.streamUrl(r.id, maxBr)));
                     mp.prepareAsync();
                 } catch (Exception e) { prepared = false; }
                 notifyChanged();
@@ -592,7 +636,7 @@ public final class PodView extends View {
                     cached.delete();
                     try {
                         mp.reset();
-                        mp.setDataSource(appCtx, Uri.parse(api.streamUrl(r.id)));
+                        mp.setDataSource(appCtx, Uri.parse(api.streamUrl(r.id, maxBr)));
                         mp.prepareAsync();
                     } catch (Exception e2) { prepared = false; }
                 }
@@ -603,7 +647,7 @@ public final class PodView extends View {
             pool.execute(() -> {
                 boolean ok = false;
                 try {
-                    apiRef.download(r.id, cached);
+                    apiRef.download(r.id, cached, maxBr);
                     ok = cached.isFile() && cached.length() > 0;
                 } catch (Exception e) {
                     ok = false;
@@ -632,7 +676,7 @@ public final class PodView extends View {
                     try {
                         mp.reset();
                         if (downloaded) mp.setDataSource(cached.getPath());
-                        else mp.setDataSource(appCtx, Uri.parse(apiRef.streamUrl(r.id)));
+                        else mp.setDataSource(appCtx, Uri.parse(apiRef.streamUrl(r.id, maxBr)));
                         mp.prepareAsync();
                     } catch (Exception e) { prepared = false; notifyChanged(); }
                 });
@@ -680,10 +724,25 @@ public final class PodView extends View {
             if (qidx < 0) return;
             if (!prepared && ended) { ended = false; playAt(qidx); return; }
             try {
-                if (mp.isPlaying()) { mp.pause(); savePosition(); }
+                if (mp.isPlaying()) { mp.pause(); savePosition(); autoBookmarkIfLong(); }
                 else if (prepared) mp.start();
             } catch (Exception ignored) { }
             notifyChanged(); syncSession();
+        }
+
+        /** Auto-create a server bookmark when pausing a long track (audiobook, podcast, long mix). */
+        void autoBookmarkIfLong() {
+            if (!prepared || qidx < 0 || qidx >= queue.size()) return;
+            try {
+                int dur = mp.getDuration();
+                int pos = mp.getCurrentPosition();
+                if (dur < 10 * 60 * 1000 || pos < 15000) return;
+                final Subsonic.Row r = queue.get(qidx);
+                if (r.externalUrl != null || api == null) return;
+                final Subsonic apiRef = api;
+                final int seek = pos;
+                pool.execute(() -> { try { apiRef.createBookmark(r.id, seek, "Pod"); } catch (Exception ignored) { } });
+            } catch (Exception ignored) { }
         }
 
         void seekToMs(int ms) {
@@ -705,6 +764,7 @@ public final class PodView extends View {
     // settings
     private boolean hapticsOn = true, clickSound = false, darkBody = false;
     private String scrollSpeed = "normal";
+    private int mobileBitrate = 0;
     private ToneGenerator tone;
 
     // touch state
@@ -747,6 +807,7 @@ public final class PodView extends View {
         scrollSpeed = sp.getString("scroll", "normal");
         if (!"slow".equals(scrollSpeed) && !"fast".equals(scrollSpeed)) scrollSpeed = "normal";
         darkBody = "graphite".equals(sp.getString("body", "silver"));
+        mobileBitrate = sp.getInt("mobileBitrate", 0);
         E.ensureInit(ctx);
     }
 
@@ -772,6 +833,8 @@ public final class PodView extends View {
             o.put("suffix", r.suffix == null ? "" : r.suffix);
             o.put("starred", r.starred);
             o.put("rating", r.rating);
+            o.put("durationMs", r.durationMs);
+            if (r.bookmarkMs >= 0) o.put("bookmarkMs", r.bookmarkMs);
             if (r.externalUrl != null) o.put("externalUrl", r.externalUrl);
             a.put(o);
         }
@@ -789,6 +852,8 @@ public final class PodView extends View {
             r.suffix = o.optString("suffix", "");
             r.starred = o.optBoolean("starred", false);
             r.rating = o.optInt("rating", 0);
+            r.durationMs = o.optInt("durationMs", 0);
+            r.bookmarkMs = o.optInt("bookmarkMs", -1);
             r.externalUrl = optStr(o, "externalUrl");
             out.add(r);
         }
@@ -919,6 +984,9 @@ public final class PodView extends View {
             case "radio":
                 load(s, () -> s.rows = api.radioStations());
                 break;
+            case "bookmarks":
+                reloadBookmarks(s);
+                break;
             case "upnext":
                 if (E.qidx >= 0) {
                     for (int i = E.qidx + 1; i < E.queue.size(); i++) s.rows.add(E.queue.get(i));
@@ -947,6 +1015,7 @@ public final class PodView extends View {
         root.rows.add(new Subsonic.Row("shuffle", "Shuffle Songs", null, null));
         root.rows.add(new Subsonic.Row("nowplaying", "Now Playing", null, null));
         root.rows.add(new Subsonic.Row("downloaded", "Downloaded", null, null));
+        root.rows.add(new Subsonic.Row("bookmarks", "Bookmarks", null, null));
         root.rows.add(new Subsonic.Row("podcasts", "Podcasts", null, null));
         root.rows.add(new Subsonic.Row("radio", "Radio", null, null));
         root.rows.add(new Subsonic.Row("settings", "Settings", null, null));
@@ -1848,6 +1917,7 @@ public final class PodView extends View {
                 else if ("shuffle".equals(r.id)) openShuffle();
                 else if ("nowplaying".equals(r.id)) openNowPlaying();
                 else if ("downloaded".equals(r.id)) openDownloaded();
+                else if ("bookmarks".equals(r.id)) openBookmarks();
                 else if ("podcasts".equals(r.id)) openPodcasts();
                 else if ("radio".equals(r.id)) openRadio();
                 else if ("settings".equals(r.id)) openSettings();
@@ -1894,6 +1964,10 @@ public final class PodView extends View {
             case "downloaded":
                 playFrom(s, s.sel);
                 break;
+            case "bookmarks":
+                if ("__bookmark_add__".equals(r.id)) bookmarkCurrent();
+                else if (r.bookmarkMs >= 0) playBookmark(s, s.sel);
+                break;
             case "upnext":
                 if (!E.queue.isEmpty() && E.qidx >= 0) {
                     int target = E.qidx + 1 + s.sel;
@@ -1924,6 +1998,7 @@ public final class PodView extends View {
         s.rows.add(new Subsonic.Row("click", "Click sound", clickSound ? "On" : "Off", null));
         s.rows.add(new Subsonic.Row("scroll", "Scroll speed", cap(scrollSpeed), null));
         s.rows.add(new Subsonic.Row("body", "Body color", darkBody ? "Graphite" : "Silver", null));
+        s.rows.add(new Subsonic.Row("bitrate", "Mobile bitrate", mobileBitrate <= 0 ? "Off" : mobileBitrate + " kbps", null));
         s.rows.add(new Subsonic.Row("sleep", "Sleep timer", sleepLabel(), null));
         s.rows.add(new Subsonic.Row("cache", "Cache limit", cacheCapLabel(), null));
         s.rows.add(new Subsonic.Row("server", "Server…", null, null));
@@ -1969,6 +2044,10 @@ public final class PodView extends View {
             case "body":
                 darkBody = !darkBody;
                 sp.edit().putString("body", darkBody ? "graphite" : "silver").apply();
+                break;
+            case "bitrate":
+                mobileBitrate = mobileBitrate == 0 ? 128 : mobileBitrate == 128 ? 256 : 0;
+                sp.edit().putInt("mobileBitrate", mobileBitrate).apply();
                 break;
             case "sleep":
                 if (E.sleepMinutes == 0) E.sleepMinutes = 15;
@@ -2054,6 +2133,65 @@ public final class PodView extends View {
 
     private void openRadio() {
         open(new Screen("radio", "Radio"), "radio");
+    }
+
+    private static String fmtPos(int ms) {
+        int sec = Math.max(0, ms / 1000);
+        int h = sec / 3600, m = (sec % 3600) / 60, s = sec % 60;
+        return h > 0 ? String.format("%d:%02d:%02d", h, m, s) : String.format("%d:%02d", m, s);
+    }
+
+    private void openBookmarks() {
+        Screen s = new Screen("bookmarks", "Bookmarks");
+        stack.add(s);
+        reloadBookmarks(s);
+    }
+
+    private void reloadBookmarks(final Screen s) {
+        load(s, () -> {
+            List<Subsonic.Row> rows = api.bookmarks();
+            Subsonic.Row cur = E.currentRow();
+            if (cur != null) {
+                Subsonic.Row add = new Subsonic.Row("__bookmark_add__", "Bookmark current track",
+                        fmtPos(E.positionMs()), null);
+                rows.add(0, add);
+            }
+            s.rows = rows;
+        });
+    }
+
+    private void bookmarkCurrent() {
+        final Subsonic.Row cur = E.currentRow();
+        if (cur == null || api == null) return;
+        final Subsonic apiRef = api;
+        final int pos = E.positionMs();
+        E.pool.execute(() -> {
+            try {
+                apiRef.createBookmark(cur.id, pos, "Pod");
+                ui.post(() -> {
+                    toast("Bookmarked at " + fmtPos(pos));
+                    Screen top = top();
+                    if ("bookmarks".equals(top.kind)) reloadBookmarks(top);
+                });
+            } catch (Exception ex) {
+                ui.post(() -> toast("Bookmark failed: " + ex.getMessage()));
+            }
+        });
+    }
+
+    private void playBookmark(Screen s, int sel) {
+        List<Subsonic.Row> list = new ArrayList<>();
+        int idx = -1;
+        for (int i = 0; i < s.rows.size(); i++) {
+            Subsonic.Row r = s.rows.get(i);
+            if (r.bookmarkMs < 0) continue;
+            if (i == sel) idx = list.size();
+            list.add(r);
+        }
+        if (idx < 0) return;
+        int seek = s.rows.get(sel).bookmarkMs;
+        if (!"nowplaying".equals(top().kind)) stack.add(new Screen("nowplaying", "Now Playing"));
+        E.playFromSeek(list, idx, seek);
     }
 
     private void openPlaylists() {

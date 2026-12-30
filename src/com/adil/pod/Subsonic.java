@@ -24,6 +24,10 @@ public class Subsonic {
         public String artist = "", album = "", suffix = "";
         public boolean starred;
         public int rating;
+        /** Track duration in ms when known (0 otherwise). */
+        public int durationMs;
+        /** Bookmark position in ms for bookmark rows (-1 otherwise). */
+        public int bookmarkMs = -1;
         /** Non-null for internet radio: an external stream URL not hosted by the Subsonic server. */
         public String externalUrl;
         public Row(String id, String title, String sub, String cover) {
@@ -68,7 +72,14 @@ public class Subsonic {
     }
 
     public String streamUrl(String id) {
-        return base + "/rest/stream?id=" + enc(id) + "&" + auth();
+        return streamUrl(id, 0);
+    }
+
+    /** Stream URL; when maxBitRateKbps > 0, asks the server to transcode/cap the stream. */
+    public String streamUrl(String id, int maxBitRateKbps) {
+        String u = base + "/rest/stream?id=" + enc(id) + "&" + auth();
+        if (maxBitRateKbps > 0) u += "&maxBitRate=" + maxBitRateKbps;
+        return u;
     }
 
     public String coverUrl(String id, int size) {
@@ -77,7 +88,11 @@ public class Subsonic {
 
     /** Fetch a track's stream into {@code out} (written via a sibling .part file, then renamed). */
     public void download(String id, File out) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) URI.create(streamUrl(id)).toURL().openConnection();
+        download(id, out, 0);
+    }
+
+    public void download(String id, File out, int maxBitRateKbps) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) URI.create(streamUrl(id, maxBitRateKbps)).toURL().openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(30000);
         if (c.getResponseCode() >= 400) throw new Exception("HTTP " + c.getResponseCode());
@@ -224,6 +239,7 @@ public class Subsonic {
                 row.artist = channelTitle;
                 row.album = channelTitle;
                 row.suffix = e.optString("suffix", "");
+                row.durationMs = e.optInt("duration", 0) * 1000;
                 row.starred = isStarred(e.opt("starred"));
                 row.rating = e.optInt("userRating", 0);
                 out.add(row);
@@ -247,6 +263,45 @@ public class Subsonic {
             out.add(row);
         }
         return out;
+    }
+
+    public static String fmtPos(int ms) {
+        int sec = Math.max(0, ms / 1000);
+        int h = sec / 3600, m = (sec % 3600) / 60, s = sec % 60;
+        return h > 0 ? String.format("%d:%02d:%02d", h, m, s) : String.format("%d:%02d", m, s);
+    }
+
+    public List<Row> bookmarks() throws Exception {
+        JSONObject r = call("getBookmarks");
+        JSONArray a = arr(r.optJSONObject("bookmarks"), "bookmark");
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject b = a.getJSONObject(i);
+            JSONObject e = b.optJSONObject("entry");
+            if (e == null) continue;
+            String sid = e.optString("streamId", "");
+            if (sid.isEmpty()) sid = e.optString("id", "");
+            if (sid.isEmpty()) continue;
+            int pos = b.optInt("position", 0);
+            Row row = new Row(sid, e.optString("title", "?"), fmtPos(pos), e.optString("coverArt", null));
+            row.artist = e.optString("artist", "");
+            row.album = e.optString("album", "");
+            row.suffix = e.optString("suffix", "");
+            row.durationMs = e.optInt("duration", 0) * 1000;
+            row.starred = isStarred(e.opt("starred"));
+            row.rating = e.optInt("userRating", 0);
+            row.bookmarkMs = Math.max(0, pos);
+            out.add(row);
+        }
+        return out;
+    }
+
+    public void createBookmark(String id, int positionMs, String comment) throws Exception {
+        int pos = Math.max(0, positionMs);
+        if (comment != null && !comment.isEmpty())
+            call("createBookmark", "id", id, "position", String.valueOf(pos), "comment", comment);
+        else
+            call("createBookmark", "id", id, "position", String.valueOf(pos));
     }
 
     public List<Row> artistAlbums(String artistId) throws Exception {
@@ -351,6 +406,7 @@ public class Subsonic {
             r.artist = o.optString("artist", "");
             r.album = o.optString("album", "");
             r.suffix = o.optString("suffix", "");
+            r.durationMs = o.optInt("duration", 0) * 1000;
             r.starred = isStarred(o.opt("starred"));
             r.rating = o.optInt("userRating", 0);
             out.add(r);

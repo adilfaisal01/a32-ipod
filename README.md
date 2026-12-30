@@ -23,12 +23,14 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Star & rate** — on Now Playing tap the star to favourite/unfavourite and the five rating stars to set 1–5 (tap the same star again to clear). Starred songs show ★ in lists; both sync to the server.
 - **More library views** — under Music: Recently Added, Recently Played, Most Played, Starred, Genres (→ albums in that genre) and Random Albums.
 - **Podcasts & Internet radio** — root menu **Podcasts** (channels → episodes, streamed like songs) and **Radio** (stations stream directly from their URL). Podcasts need a server that implements `getPodcasts`; Navidrome 0.65 reports 501 and the app says so instead of failing silently.
+- **Mobile bitrate cap** — **Settings → Mobile bitrate** (Off / 128 kbps / 256 kbps): when off Wi-Fi/Ethernet, streams and downloads pass `maxBitRate=<kbps>` so the server caps the quality; on Wi-Fi the original is played.
+- **Bookmarks & resume** — root **Bookmarks** lists the server's bookmarks with their saved position; select one to resume from there. The top row **Bookmark current track** saves the current position manually, and pausing any track longer than 10 minutes auto-saves a bookmark. Long tracks (10 min+) stream directly instead of being downloaded into the cache so resuming is instant.
 - **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming.
 - **Offline cache** — each played track is downloaded to `Android/data/com.adil.pod/files/cache` and played from there; a **Downloaded** list on the root menu plays them offline. LRU budget set in Settings (default 2 GB).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
 - **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
 - **Remembers where you were** — queue, current track, playback position, shuffle/repeat and the open screen survive app restart / reboot (restored paused; press play to resume).
-- **In-app Settings** — haptics, iPod click sound, scroll speed, body colour (Silver / Graphite), sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
+- **In-app Settings** — haptics, iPod click sound, scroll speed, body colour (Silver / Graphite), mobile bitrate cap, sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
 - **Visual polish** — glossy gradient click wheel with highlight arcs, album-art reflection under Now Playing cover art, and a Silver or Graphite body.
 - **Music-only device** — HOME + LAUNCHER intent filters.
 
