@@ -67,6 +67,8 @@ Pick **Music → Artists** and your library loads:
 | **Back** gesture / button | same as MENU |
 | Tap the **playing-song banner** under a list | open Now Playing |
 | Tap / drag the **progress bar** on Now Playing | seek within the track |
+| Hold **centre** on Now Playing, then turn the wheel (slide the finger out or use a second finger) | seek ±5 s per detent |
+| Tap the **N of M ›** pill on Now Playing | open **Up Next**; tap a row to jump there |
 | Tap **Shuffle** / **Repeat** pills at the top of Now Playing | toggle shuffle; cycle repeat Off → All → One |
 
 The wheel has to be **rotated** — drag your finger in a circular arc along the ring, not straight across it. It ticks (haptics) once per row, like the real thing. Spin it fast to skip several rows at once; alphabetical lists show the current letter in a bubble.

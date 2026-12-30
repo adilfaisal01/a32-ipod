@@ -687,6 +687,17 @@ public final class PodView extends View {
     private double lastAng, accum;
     private long lastWheelAt, bubbleUntil;
     private String bubbleLetter = "";
+    private boolean centerHeld;
+    private int centerPointerId = -1, wheelPointerId = -1;
+    private final Runnable centerHold = new Runnable() {
+        @Override public void run() {
+            if (centerDown && !rotated && "nowplaying".equals(top().kind)) {
+                centerHeld = true;
+                feedback(HapticFeedbackConstants.LONG_PRESS);
+                invalidate();
+            }
+        }
+    };
 
     public PodView(Context ctx) {
         super(ctx);
@@ -763,6 +774,7 @@ public final class PodView extends View {
         SharedPreferences stateSp = getContext().getSharedPreferences("pod_state", Context.MODE_PRIVATE);
         try {
             if (!stateSp.contains("queue")) return false;
+            if (!E.restoreQueueState(stateSp)) return false;
             stack.clear();
             stack.add(rootScreen());
             if (stateSp.contains("stack")) {
@@ -778,7 +790,7 @@ public final class PodView extends View {
                     restoreScreenData(s);
                 }
             }
-            return E.restoreQueueState(stateSp);
+            return true;
         } catch (Exception e) {
             return false;
         }
@@ -826,6 +838,12 @@ public final class PodView extends View {
                 break;
             case "playlist":
                 load(s, () -> s.rows = api.playlistSongs(s.ctx));
+                break;
+            case "upnext":
+                if (E.qidx >= 0) {
+                    for (int i = E.qidx + 1; i < E.queue.size(); i++) s.rows.add(E.queue.get(i));
+                }
+                if (s.rows.isEmpty()) s.err = "Nothing up next";
                 break;
             default:
                 break;
@@ -1098,7 +1116,7 @@ public final class PodView extends View {
         String repLabel = E.repeatMode == 2 ? "Repeat 1" : E.repeatMode == 1 ? "Repeat All" : "Repeat Off";
         drawModePill(c, repLabel, scrR - 8 * d, pillTop, pillH, E.repeatMode != 0, true);
         if (E.qidx >= 0 && !E.queue.isEmpty()) {
-            drawCountPill(c, (E.qidx + 1) + " of " + E.queue.size(), mid, pillTop, pillH);
+            drawCountPill(c, (E.qidx + 1) + " of " + E.queue.size() + " ›", mid, pillTop, pillH);
         }
 
         int dur = durationMs();
@@ -1116,6 +1134,14 @@ public final class PodView extends View {
         p.setTextAlign(Paint.Align.LEFT); c.drawText(Subsonic.fmt(pos / 1000), barL, barY - 8 * d, p);
         p.setTextAlign(Paint.Align.RIGHT);
         c.drawText("-" + Subsonic.fmt(Math.max(0, dur - pos) / 1000), barR, barY - 8 * d, p);
+        if (centerHeld && E.qidx >= 0) {
+            p.setStyle(Paint.Style.FILL);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextSize(10.5f * d);
+            p.setColor(0xFF141414);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("Seek ±5s", mid, barY - 8 * d, p);
+        }
     }
 
     private void drawModePill(Canvas c, String label, float edgeX, float top, float h,
@@ -1229,8 +1255,9 @@ public final class PodView extends View {
         if (!"nowplaying".equals(top().kind)) return 0;
         if (y < scrT - 4 * d || y > scrT + 40 * d) return 0;
         float mid = (scrL + scrR) / 2f;
-        if (x >= scrL && x < mid - 40 * d) return 1;
-        if (x > mid + 40 * d && x <= scrR) return 2;
+        if (x >= scrL && x < mid - 45 * d) return 1;
+        if (x >= mid - 45 * d && x <= mid + 45 * d) return 3;
+        if (x > mid + 45 * d && x <= scrR) return 2;
         return 0;
     }
 
@@ -1266,11 +1293,26 @@ public final class PodView extends View {
         invalidate();
     }
 
+    private void openUpNext() {
+        if (E.queue.isEmpty() || E.qidx < 0) return;
+        if ("upnext".equals(top().kind)) return;
+        Screen s = new Screen("upnext", "Up Next");
+        for (int i = E.qidx + 1; i < E.queue.size(); i++) s.rows.add(E.queue.get(i));
+        if (s.rows.isEmpty()) s.err = "Nothing up next";
+        stack.add(s);
+        saveStackState();
+        invalidate();
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
         double dx = e.getX() - wcx, dy = e.getY() - wcy;
         double dist = Math.hypot(dx, dy);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                centerHeld = false;
+                centerPointerId = -1;
+                wheelPointerId = -1;
+                ui.removeCallbacks(centerHold);
                 modeTap = modeTapAt(e.getX(), e.getY());
                 if (modeTap != 0) { wheelDown = centerDown = false; return true; }
                 stripTap = !"nowplaying".equals(top().kind) && inStrip(e.getX(), e.getY());
@@ -1286,11 +1328,44 @@ public final class PodView extends View {
                 wheelDown = !centerDown && dist <= wr * 1.06;
                 lastAng = Math.atan2(dy, dx);
                 accum = 0; rotated = false;
+                if (centerDown && "nowplaying".equals(top().kind)) {
+                    centerPointerId = e.getPointerId(0);
+                    ui.postDelayed(centerHold, 400);
+                }
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (centerDown && "nowplaying".equals(top().kind) && e.getPointerCount() >= 2) {
+                    int idx = e.getActionIndex();
+                    int pid = e.getPointerId(idx);
+                    if (pid != centerPointerId) {
+                        wheelPointerId = pid;
+                        wheelDown = true;
+                        lastAng = Math.atan2(e.getY(idx) - wcy, e.getX(idx) - wcx);
+                        accum = 0; rotated = false;
+                        centerHeld = true;
+                        ui.removeCallbacks(centerHold);
+                        feedback(HapticFeedbackConstants.LONG_PRESS);
+                        invalidate();
+                    }
+                }
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (scrubbing) { scrubAt(e.getX()); return true; }
+                if (centerHeld && "nowplaying".equals(top().kind) && !wheelDown && e.getPointerCount() == 1) {
+                    if (dist > winner * 0.90f) {
+                        wheelDown = true;
+                        lastAng = Math.atan2(dy, dx);
+                        accum = 0; rotated = false;
+                    }
+                }
                 if (wheelDown) {
-                    double a = Math.atan2(dy, dx);
+                    int pidx = 0;
+                    if (wheelPointerId >= 0) {
+                        int fi = e.findPointerIndex(wheelPointerId);
+                        if (fi >= 0) pidx = fi;
+                    }
+                    double mx = e.getX(pidx) - wcx, my = e.getY(pidx) - wcy;
+                    double a = Math.atan2(my, mx);
                     double del = a - lastAng;
                     while (del > Math.PI) del -= 2 * Math.PI;
                     while (del < -Math.PI) del += 2 * Math.PI;
@@ -1305,13 +1380,31 @@ public final class PodView extends View {
                     }
                 }
                 return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                int upId = e.getPointerId(e.getActionIndex());
+                if (upId == centerPointerId) {
+                    ui.removeCallbacks(centerHold);
+                    centerHeld = false;
+                    centerDown = false;
+                    if (wheelPointerId >= 0) {
+                        wheelDown = false;
+                        wheelPointerId = -1;
+                    }
+                    invalidate();
+                } else if (upId == wheelPointerId) {
+                    wheelPointerId = -1;
+                    wheelDown = false;
+                }
+                return true;
             case MotionEvent.ACTION_UP:
+                ui.removeCallbacks(centerHold);
                 if (modeTap != 0) {
                     int m = modeTap;
                     modeTap = 0;
                     feedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     if (m == 1) E.toggleShuffle();
-                    else E.cycleRepeat();
+                    else if (m == 2) E.cycleRepeat();
+                    else openUpNext();
                     invalidate();
                     return true;
                 }
@@ -1333,12 +1426,19 @@ public final class PodView extends View {
                     openNowPlaying();
                     saveStackState();
                 }
-                else if (centerDown) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
-                else if (wheelDown && !rotated) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
+                else if (centerDown && !centerHeld) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
+                else if (wheelDown && !rotated && !centerHeld) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
                 wheelDown = centerDown = false;
+                centerHeld = false;
+                wheelPointerId = -1;
+                centerPointerId = -1;
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                ui.removeCallbacks(centerHold);
                 wheelDown = centerDown = stripTap = false;
+                centerHeld = false;
+                wheelPointerId = -1;
+                centerPointerId = -1;
                 modeTap = 0;
                 scrubbing = false;
                 scrubPos = -1;
@@ -1357,6 +1457,14 @@ public final class PodView extends View {
     private void wheelStep(int dir) {
         Screen s = top();
         if ("nowplaying".equals(s.kind)) {
+            if (centerHeld) {
+                if (E.prepared) {
+                    E.seekToMs(E.positionMs() + dir * 5000);
+                    feedback(HapticFeedbackConstants.CLOCK_TICK);
+                    invalidate();
+                }
+                return;
+            }
             AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
                     dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
@@ -1446,6 +1554,15 @@ public final class PodView extends View {
             case "playlist":
             case "downloaded":
                 playFrom(s, s.sel);
+                break;
+            case "upnext":
+                if (!E.queue.isEmpty() && E.qidx >= 0) {
+                    int target = E.qidx + 1 + s.sel;
+                    if (target < E.queue.size()) {
+                        if (!"nowplaying".equals(top().kind)) stack.add(new Screen("nowplaying", "Now Playing"));
+                        E.playAt(target);
+                    }
+                }
                 break;
             case "settings":
                 handleSetting(s, r.id);
