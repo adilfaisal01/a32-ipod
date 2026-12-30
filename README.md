@@ -12,6 +12,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 
 - **iPod Classic UI** — a custom-drawn screen and click wheel in one `View`: no XML layouts, no AndroidX, one activity, plain Java (~29 KB APK).
 - **The wheel is the whole interface** — rotate to scroll, centre to select, top = MENU, left/right = previous/next track, bottom = play/pause. A haptic tick per detent.
+- **Wheel acceleration + A–Z bubble** — spin fast to skip several rows per detent; alphabetical lists (Artists, Albums, Songs) show the current letter in a bubble while fast-spinning.
 - **Volume rocker = a physical scroll wheel** in list screens, and real volume again on Now Playing.
 - **Now-playing banner** under the list — current song, artist and a mini progress line; tap it to jump to Now Playing.
 - **Seek** — tap or drag the progress bar on Now Playing to jump anywhere in the track.
@@ -29,6 +30,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 | Gesture | Action |
 |---|---|
 | Drag along the ring around the wheel (**circular**, not straight) | scroll list / volume on Now Playing |
+| Spin the wheel fast | skip several rows per detent (letter bubble in A–Z lists) |
 | Tap centre button | select / play-pause on Now Playing |
 | Tap top of ring | MENU (back) |
 | Tap right / left of ring | next / previous track |

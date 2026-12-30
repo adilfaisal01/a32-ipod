@@ -69,7 +69,7 @@ Pick **Music → Artists** and your library loads:
 | Tap / drag the **progress bar** on Now Playing | seek within the track |
 | Tap **Shuffle** / **Repeat** pills at the top of Now Playing | toggle shuffle; cycle repeat Off → All → One |
 
-The wheel has to be **rotated** — drag your finger in a circular arc along the ring, not straight across it. It ticks (haptics) once per row, like the real thing.
+The wheel has to be **rotated** — drag your finger in a circular arc along the ring, not straight across it. It ticks (haptics) once per row, like the real thing. Spin it fast to skip several rows at once; alphabetical lists show the current letter in a bubble.
 
 ## 6. Music keeps playing
 

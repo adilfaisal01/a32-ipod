@@ -685,6 +685,8 @@ public final class PodView extends View {
     private int scrubPos = -1;
     private long lastScrubSeek;
     private double lastAng, accum;
+    private long lastWheelAt, bubbleUntil;
+    private String bubbleLetter = "";
 
     public PodView(Context ctx) {
         super(ctx);
@@ -910,9 +912,37 @@ public final class PodView extends View {
 
         Screen s = top();
         if ("nowplaying".equals(s.kind)) { drawNowPlaying(c); }
-        else { drawNowPlayingStrip(c); drawList(c, s); }
+        else { drawNowPlayingStrip(c); drawList(c, s); drawLetterBubble(c); }
 
         drawWheel(c);
+    }
+
+    private static boolean isAlphaList(String kind) {
+        return "artists".equals(kind) || "albums".equals(kind) || "songs".equals(kind);
+    }
+
+    private static String letterFor(Subsonic.Row r) {
+        String t = r.title == null ? "" : r.title.trim();
+        if (t.isEmpty()) return "#";
+        char ch = Character.toUpperCase(t.charAt(0));
+        return (ch >= 'A' && ch <= 'Z') ? String.valueOf(ch) : "#";
+    }
+
+    private void drawLetterBubble(Canvas c) {
+        if (SystemClock.uptimeMillis() >= bubbleUntil) return;
+        Screen s = top();
+        if (!isAlphaList(s.kind) || s.loading || s.rows.isEmpty() || bubbleLetter.isEmpty()) return;
+        float cx = scrR - 38 * d;
+        float cy = (scrT + stripTop) / 2f;
+        float rr = 26 * d;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xE6141414);
+        c.drawCircle(cx, cy, rr, p);
+        p.setColor(0xFFFFFFFF);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setTextSize(28 * d);
+        p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(bubbleLetter, cx, cy - (p.descent() + p.ascent()) / 2f, p);
     }
 
     private String fit(String text, float maxW) {
@@ -1338,9 +1368,24 @@ public final class PodView extends View {
             return;
         }
         int old = s.sel;
-        s.sel = Math.max(0, Math.min(s.rows.size() - 1, s.sel + dir));
-        if (s.sel != old) feedback(HapticFeedbackConstants.CLOCK_TICK);
-        if (s.sel != old) saveStackState();
+        long now = SystemClock.uptimeMillis();
+        long dt = now - lastWheelAt;
+        lastWheelAt = now;
+        int mult = 1;
+        if (dir != 0) {
+            if (dt < 60) mult = 3;
+            else if (dt < 120) mult = 2;
+        }
+        int step = dir * mult;
+        s.sel = Math.max(0, Math.min(s.rows.size() - 1, s.sel + step));
+        if (s.sel != old) {
+            feedback(HapticFeedbackConstants.CLOCK_TICK);
+            saveStackState();
+            if (isAlphaList(s.kind)) {
+                bubbleLetter = letterFor(s.rows.get(s.sel));
+                if (Math.abs(step) > 1) bubbleUntil = now + 800;
+            }
+        }
         invalidate();
     }
 
