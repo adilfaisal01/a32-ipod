@@ -21,6 +21,8 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Cover Flow** — pure-Canvas 3D carousel of every album: rotate the wheel to flip through covers, centre opens that album's songs.
 - **On-The-Go playlist** — hold the centre button on a song row to append it to **On-The-Go**; hold centre on an album row (Albums, an artist's albums, Cover Flow) to append the whole album. The playlist lives on Navidrome as a normal playlist and appears under **Playlists**.
 - **Star & rate** — on Now Playing tap the star to favourite/unfavourite and the five rating stars to set 1–5 (tap the same star again to clear). Starred songs show ★ in lists; both sync to the server.
+- **More library views** — under Music: Recently Added, Recently Played, Most Played, Starred, Genres (→ albums in that genre) and Random Albums.
+- **Podcasts & Internet radio** — root menu **Podcasts** (channels → episodes, streamed like songs) and **Radio** (stations stream directly from their URL). Podcasts need a server that implements `getPodcasts`; Navidrome 0.65 reports 501 and the app says so instead of failing silently.
 - **Navidrome / Subsonic** — Artists, Albums, Songs, Playlists, Shuffle Songs, album art, streaming.
 - **Offline cache** — each played track is downloaded to `Android/data/com.adil.pod/files/cache` and played from there; a **Downloaded** list on the root menu plays them offline. LRU budget set in Settings (default 2 GB).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).

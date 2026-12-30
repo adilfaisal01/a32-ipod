@@ -24,6 +24,8 @@ public class Subsonic {
         public String artist = "", album = "", suffix = "";
         public boolean starred;
         public int rating;
+        /** Non-null for internet radio: an external stream URL not hosted by the Subsonic server. */
+        public String externalUrl;
         public Row(String id, String title, String sub, String cover) {
             this.id = id; this.title = title; this.sub = sub; this.cover = cover;
         }
@@ -114,7 +116,14 @@ public class Subsonic {
             while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
             in.close();
         }
-        JSONObject r = new JSONObject(new String(bo.toByteArray(), "UTF-8")).getJSONObject("subsonic-response");
+        JSONObject r;
+        String body = new String(bo.toByteArray(), "UTF-8");
+        try {
+            r = new JSONObject(body).getJSONObject("subsonic-response");
+        } catch (Exception ex) {
+            if (code >= 400) throw new Exception("Server returned HTTP " + code + " for " + endpoint);
+            throw ex;
+        }
         if (!"ok".equals(r.optString("status"))) throw new Exception("API: " + r.optString("error", "error " + code));
         return r;
     }
@@ -144,6 +153,100 @@ public class Subsonic {
     public List<Row> allAlbums() throws Exception {
         JSONObject r = call("getAlbumList2", "type", "alphabeticalByName", "size", "500");
         return albumRows(arr(r.optJSONObject("albumList2"), "album"));
+    }
+
+    /** Album list by Subsonic type: newest, recent, frequent, starred, random, byGenre… */
+    public List<Row> albums(String type) throws Exception {
+        int size = "random".equals(type) ? 50 : 500;
+        JSONObject r = call("getAlbumList2", "type", type, "size", String.valueOf(size));
+        return albumRows(arr(r.optJSONObject("albumList2"), "album"));
+    }
+
+    public List<Row> albumsByGenre(String genre) throws Exception {
+        JSONObject r = call("getAlbumList2", "type", "byGenre", "genre", genre, "size", "500");
+        return albumRows(arr(r.optJSONObject("albumList2"), "album"));
+    }
+
+    public List<Row> genres() throws Exception {
+        JSONObject r = call("getGenres");
+        JSONArray a = arr(r.optJSONObject("genres"), "genre");
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            String name = o.optString("value", "");
+            if (name.isEmpty()) continue;
+            int ac = o.optInt("albumCount", 0);
+            int sc = o.optInt("songCount", 0);
+            String sub = ac > 0 ? ac + " albums" : sc + " songs";
+            out.add(new Row(name, name, sub, null));
+        }
+        return out;
+    }
+
+    public List<Row> podcasts() throws Exception {
+        JSONObject r;
+        try { r = call("getPodcasts"); }
+        catch (Exception ex) { throw new Exception("Podcasts are not supported by this server"); }
+        JSONArray a = arr(r.optJSONObject("podcasts"), "channel");
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            String id = o.optString("id", "");
+            if (id.isEmpty()) continue;
+            int eps = arr(o, "episode").length();
+            Row row = new Row(id, o.optString("title", "Podcast"),
+                    eps + (eps == 1 ? " episode" : " episodes"), o.optString("coverArt", null));
+            row.artist = "Podcast";
+            row.album = "Podcast";
+            out.add(row);
+        }
+        return out;
+    }
+
+    public List<Row> podcastEpisodes(String channelId) throws Exception {
+        JSONObject r;
+        try { r = call("getPodcasts"); }
+        catch (Exception ex) { throw new Exception("Podcasts are not supported by this server"); }
+        JSONArray ch = arr(r.optJSONObject("podcasts"), "channel");
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < ch.length(); i++) {
+            JSONObject o = ch.getJSONObject(i);
+            if (!channelId.equals(o.optString("id"))) continue;
+            String channelTitle = o.optString("title", "");
+            JSONArray eps = arr(o, "episode");
+            for (int j = 0; j < eps.length(); j++) {
+                JSONObject e = eps.getJSONObject(j);
+                String sid = e.optString("streamId", "");
+                if (sid.isEmpty()) sid = e.optString("id", "");
+                if (sid.isEmpty()) continue;
+                Row row = new Row(sid, e.optString("title", "Episode"),
+                        fmt(e.optInt("duration", 0)), e.optString("coverArt", null));
+                row.artist = channelTitle;
+                row.album = channelTitle;
+                row.suffix = e.optString("suffix", "");
+                row.starred = isStarred(e.opt("starred"));
+                row.rating = e.optInt("userRating", 0);
+                out.add(row);
+            }
+        }
+        return out;
+    }
+
+    public List<Row> radioStations() throws Exception {
+        JSONObject r = call("getInternetRadioStations");
+        JSONArray a = arr(r.optJSONObject("internetRadioStations"), "internetRadioStation");
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            String url = o.optString("streamUrl", "");
+            if (url.isEmpty()) continue;
+            Row row = new Row(o.optString("id", url), o.optString("name", "Radio"), "Radio", null);
+            row.externalUrl = url;
+            row.artist = "Internet Radio";
+            row.album = "Internet Radio";
+            out.add(row);
+        }
+        return out;
     }
 
     public List<Row> artistAlbums(String artistId) throws Exception {

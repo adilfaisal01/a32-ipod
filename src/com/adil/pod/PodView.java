@@ -570,6 +570,14 @@ public final class PodView extends View {
             final long token = ++playToken;
             syncSession();
             try { mp.reset(); } catch (Exception ignored) { }
+            if (r.externalUrl != null && !r.externalUrl.isEmpty()) {
+                try {
+                    mp.setDataSource(appCtx, Uri.parse(r.externalUrl));
+                    mp.prepareAsync();
+                } catch (Exception e) { prepared = false; }
+                notifyChanged();
+                return;
+            }
             final File cached = cacheFile(r.id, r.suffix);
             if (cached.isFile() && cached.length() > 0) {
                 synchronized (this) { touchLocked(r.id); }
@@ -764,6 +772,7 @@ public final class PodView extends View {
             o.put("suffix", r.suffix == null ? "" : r.suffix);
             o.put("starred", r.starred);
             o.put("rating", r.rating);
+            if (r.externalUrl != null) o.put("externalUrl", r.externalUrl);
             a.put(o);
         }
         return a;
@@ -780,6 +789,7 @@ public final class PodView extends View {
             r.suffix = o.optString("suffix", "");
             r.starred = o.optBoolean("starred", false);
             r.rating = o.optInt("rating", 0);
+            r.externalUrl = optStr(o, "externalUrl");
             out.add(r);
         }
         return out;
@@ -838,9 +848,7 @@ public final class PodView extends View {
     private void restoreScreenData(final Screen s) {
         switch (s.kind) {
             case "music":
-                s.rows.add(new Subsonic.Row("artists", "Artists", null, null));
-                s.rows.add(new Subsonic.Row("albums", "Albums", null, null));
-                s.rows.add(new Subsonic.Row("songs", "Songs", null, null));
+                fillMusic(s);
                 break;
             case "settings":
                 fillSettings(s);
@@ -881,6 +889,36 @@ public final class PodView extends View {
             case "coverflow":
                 load(s, () -> s.rows = api.allAlbums());
                 break;
+            case "recentlyadded":
+                load(s, () -> s.rows = api.albums("newest"));
+                break;
+            case "recentlyplayed":
+                load(s, () -> s.rows = api.albums("recent"));
+                break;
+            case "mostplayed":
+                load(s, () -> s.rows = api.albums("frequent"));
+                break;
+            case "starred":
+                load(s, () -> s.rows = api.albums("starred"));
+                break;
+            case "randomalbums":
+                load(s, () -> s.rows = api.albums("random"));
+                break;
+            case "genres":
+                load(s, () -> s.rows = api.genres());
+                break;
+            case "genre":
+                load(s, () -> s.rows = api.albumsByGenre(s.ctx));
+                break;
+            case "podcasts":
+                load(s, () -> s.rows = api.podcasts());
+                break;
+            case "podcast":
+                load(s, () -> s.rows = api.podcastEpisodes(s.ctx));
+                break;
+            case "radio":
+                load(s, () -> s.rows = api.radioStations());
+                break;
             case "upnext":
                 if (E.qidx >= 0) {
                     for (int i = E.qidx + 1; i < E.queue.size(); i++) s.rows.add(E.queue.get(i));
@@ -909,6 +947,8 @@ public final class PodView extends View {
         root.rows.add(new Subsonic.Row("shuffle", "Shuffle Songs", null, null));
         root.rows.add(new Subsonic.Row("nowplaying", "Now Playing", null, null));
         root.rows.add(new Subsonic.Row("downloaded", "Downloaded", null, null));
+        root.rows.add(new Subsonic.Row("podcasts", "Podcasts", null, null));
+        root.rows.add(new Subsonic.Row("radio", "Radio", null, null));
         root.rows.add(new Subsonic.Row("settings", "Settings", null, null));
         return root;
     }
@@ -1202,6 +1242,12 @@ public final class PodView extends View {
             return;
         }
         int n = s.rows.size();
+        if (n == 0) {
+            p.setTypeface(Typeface.DEFAULT); p.setTextSize(15 * d); p.setColor(0xFF666666);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("Nothing here", mid, (contentTop + stripTop) / 2f, p);
+            return;
+        }
         int first = Math.max(0, Math.min(s.sel - 2, Math.max(0, n - 6)));
         for (int k = 0; k < 6; k++) {
             int i = first + k;
@@ -1794,9 +1840,7 @@ public final class PodView extends View {
             case "root":
                 if ("music".equals(r.id)) {
                     Screen m = new Screen("music", "Music");
-                    m.rows.add(new Subsonic.Row("artists", "Artists", null, null));
-                    m.rows.add(new Subsonic.Row("albums", "Albums", null, null));
-                    m.rows.add(new Subsonic.Row("songs", "Songs", null, null));
+                    fillMusic(m);
                     stack.add(m);
                     invalidate();
                 } else if ("coverflow".equals(r.id)) openCoverFlow();
@@ -1804,26 +1848,46 @@ public final class PodView extends View {
                 else if ("shuffle".equals(r.id)) openShuffle();
                 else if ("nowplaying".equals(r.id)) openNowPlaying();
                 else if ("downloaded".equals(r.id)) openDownloaded();
+                else if ("podcasts".equals(r.id)) openPodcasts();
+                else if ("radio".equals(r.id)) openRadio();
                 else if ("settings".equals(r.id)) openSettings();
                 break;
             case "music":
                 if ("artists".equals(r.id)) open(new Screen("artists", "Artists"), "artists");
                 else if ("albums".equals(r.id)) open(new Screen("albums", "Albums"), "albums");
                 else if ("songs".equals(r.id)) open(new Screen("songs", "Songs"), "songs");
+                else if ("recentlyadded".equals(r.id)) openAlbumsView("recentlyadded", "Recently Added", "newest");
+                else if ("recentlyplayed".equals(r.id)) openAlbumsView("recentlyplayed", "Recently Played", "recent");
+                else if ("mostplayed".equals(r.id)) openAlbumsView("mostplayed", "Most Played", "frequent");
+                else if ("starred".equals(r.id)) openAlbumsView("starred", "Starred", "starred");
+                else if ("randomalbums".equals(r.id)) openAlbumsView("randomalbums", "Random Albums", "random");
+                else if ("genres".equals(r.id)) open(new Screen("genres", "Genres"), "genres");
                 break;
             case "artists":
                 openArtist(r.id);
                 break;
             case "albums":
             case "artist":
+            case "coverflow":
+            case "recentlyadded":
+            case "recentlyplayed":
+            case "mostplayed":
+            case "starred":
+            case "randomalbums":
+            case "genre":
                 openAlbum(r.id);
                 break;
-            case "coverflow":
-                openAlbum(r.id);
+            case "genres":
+                openGenre(r.id);
                 break;
             case "playlists":
                 openPlaylist(r.id);
                 break;
+            case "podcasts":
+                openPodcast(r.id, r.title);
+                break;
+            case "podcast":
+            case "radio":
             case "album":
             case "songs":
             case "playlist":
@@ -1945,7 +2009,51 @@ public final class PodView extends View {
             else if ("albums".equals(what)) s.rows = api.allAlbums();
             else if ("songs".equals(what)) s.rows = api.songs();
             else if ("playlists".equals(what)) s.rows = api.playlists();
+            else if ("genres".equals(what)) s.rows = api.genres();
+            else if ("podcasts".equals(what)) s.rows = api.podcasts();
+            else if ("radio".equals(what)) s.rows = api.radioStations();
         });
+    }
+
+    private void fillMusic(Screen m) {
+        m.rows.clear();
+        m.rows.add(new Subsonic.Row("artists", "Artists", null, null));
+        m.rows.add(new Subsonic.Row("albums", "Albums", null, null));
+        m.rows.add(new Subsonic.Row("songs", "Songs", null, null));
+        m.rows.add(new Subsonic.Row("recentlyadded", "Recently Added", null, null));
+        m.rows.add(new Subsonic.Row("recentlyplayed", "Recently Played", null, null));
+        m.rows.add(new Subsonic.Row("mostplayed", "Most Played", null, null));
+        m.rows.add(new Subsonic.Row("starred", "Starred", null, null));
+        m.rows.add(new Subsonic.Row("genres", "Genres", null, null));
+        m.rows.add(new Subsonic.Row("randomalbums", "Random Albums", null, null));
+    }
+
+    private void openAlbumsView(String kind, String title, String type) {
+        Screen s = new Screen(kind, title);
+        stack.add(s);
+        load(s, () -> s.rows = api.albums(type));
+    }
+
+    private void openGenre(String genre) {
+        Screen s = new Screen("genre", genre);
+        s.ctx = genre;
+        stack.add(s);
+        load(s, () -> s.rows = api.albumsByGenre(genre));
+    }
+
+    private void openPodcasts() {
+        open(new Screen("podcasts", "Podcasts"), "podcasts");
+    }
+
+    private void openPodcast(String id, String title) {
+        Screen s = new Screen("podcast", title == null || title.isEmpty() ? "Podcast" : title);
+        s.ctx = id;
+        stack.add(s);
+        load(s, () -> s.rows = api.podcastEpisodes(id));
+    }
+
+    private void openRadio() {
+        open(new Screen("radio", "Radio"), "radio");
     }
 
     private void openPlaylists() {
@@ -1965,7 +2073,10 @@ public final class PodView extends View {
     }
 
     private static boolean isAlbumList(String kind) {
-        return "albums".equals(kind) || "artist".equals(kind) || "coverflow".equals(kind);
+        return "albums".equals(kind) || "artist".equals(kind) || "coverflow".equals(kind)
+                || "recentlyadded".equals(kind) || "recentlyplayed".equals(kind)
+                || "mostplayed".equals(kind) || "starred".equals(kind)
+                || "randomalbums".equals(kind) || "genre".equals(kind);
     }
 
     private void toast(String msg) {
