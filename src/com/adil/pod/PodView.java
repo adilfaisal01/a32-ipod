@@ -17,10 +17,14 @@ import android.graphics.BitmapFactory;
 import android.graphics.Camera;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -686,7 +690,7 @@ public final class PodView extends View {
     private float wcx, wcy, wr, winner;
 
     // settings
-    private boolean hapticsOn = true, clickSound = false;
+    private boolean hapticsOn = true, clickSound = false, darkBody = false;
     private String scrollSpeed = "normal";
     private ToneGenerator tone;
 
@@ -718,8 +722,12 @@ public final class PodView extends View {
         clickSound = sp.getBoolean("click", false);
         scrollSpeed = sp.getString("scroll", "normal");
         if (!"slow".equals(scrollSpeed) && !"fast".equals(scrollSpeed)) scrollSpeed = "normal";
+        darkBody = "graphite".equals(sp.getString("body", "silver"));
         E.ensureInit(ctx);
     }
+
+    private int bodyBg() { return darkBody ? 0xFF232323 : 0xFFE9E9E9; }
+    private int wheelText() { return darkBody ? 0xFFE4E4E4 : 0xFF555555; }
 
     private static String optStr(JSONObject o, String k) {
         if (o.isNull(k)) return null;
@@ -934,7 +942,7 @@ public final class PodView extends View {
     // ---------------- drawing ----------------
     @Override protected void onDraw(Canvas c) {
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFFE9E9E9);
+        p.setColor(bodyBg());
         c.drawRect(0, 0, getWidth(), getHeight(), p);
 
         // screen
@@ -1210,7 +1218,21 @@ public final class PodView extends View {
 
         if (E.art != null) {
             p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
             c.drawBitmap(E.art, null, new RectF(ax, ay, ax + artS, ay + artS), p);
+            float refH = 14 * d;
+            int srcH = Math.max(1, Math.round(E.art.getHeight() * (refH / artS)));
+            Rect src = new Rect(0, Math.max(0, E.art.getHeight() - srcH),
+                    E.art.getWidth(), E.art.getHeight());
+            c.save();
+            c.translate(ax, ay + artS);
+            c.scale(1f, -1f);
+            c.drawBitmap(E.art, src, new RectF(0, -refH, artS, 0), p);
+            c.restore();
+            p.setShader(new LinearGradient(ax, ay + artS, ax, ay + artS + refH,
+                    0x00FFFFFF, 0xFFFFFFFF, Shader.TileMode.CLAMP));
+            c.drawRect(ax, ay + artS, ax + artS, ay + artS + refH, p);
+            p.setShader(null);
         } else {
             p.setStyle(Paint.Style.FILL); p.setColor(0xFFE6E6E6);
             c.drawRect(ax, ay, ax + artS, ay + artS, p);
@@ -1297,19 +1319,61 @@ public final class PodView extends View {
     }
 
     private void drawWheel(Canvas c) {
-        // ring + hole + center button
+        // drop shadow
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFFCFCFCF); c.drawCircle(wcx, wcy, wr, p);
-        p.setColor(0xFFEDEDED); c.drawCircle(wcx, wcy, winner - 3 * d, p);
-        p.setColor(0xFFD9D9D9); c.drawCircle(wcx, wcy, winner * 0.60f, p);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.6f * d); p.setColor(0xFFB2B2B2);
+        p.setShader(null);
+        p.setColor(0x26000000);
+        c.drawCircle(wcx, wcy + 5 * d, wr + 2 * d, p);
+
+        // outer ring with radial gloss
+        boolean dark = darkBody;
+        p.setShader(new RadialGradient(wcx, wcy - wr * 0.38f, wr * 1.35f,
+                dark ? new int[]{0xFF5C5C5C, 0xFF3E3E3E, 0xFF262626}
+                     : new int[]{0xFFF6F6F6, 0xFFD8D8D8, 0xFFBDBDBD},
+                null, Shader.TileMode.CLAMP));
         c.drawCircle(wcx, wcy, wr, p);
-        c.drawCircle(wcx, wcy, winner, p);
+
+        // center button recess
+        p.setShader(new RadialGradient(wcx, wcy - winner * 0.35f, winner * 1.3f,
+                dark ? new int[]{0xFF666666, 0xFF474747, 0xFF303030}
+                     : new int[]{0xFFFFFFFF, 0xFFEEEEEE, 0xFFD2D2D2},
+                null, Shader.TileMode.CLAMP));
+        c.drawCircle(wcx, wcy, winner - 3 * d, p);
+
+        // select button
+        p.setShader(new RadialGradient(wcx, wcy - winner * 0.2f, winner * 0.85f,
+                dark ? new int[]{0xFF707070, 0xFF4F4F4F, 0xFF363636}
+                     : new int[]{0xFFFDFDFD, 0xFFECECEC, 0xFFD6D6D6},
+                null, Shader.TileMode.CLAMP));
         c.drawCircle(wcx, wcy, winner * 0.60f, p);
+        p.setShader(null);
+
+        // bevel strokes
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.8f * d);
+        p.setColor(dark ? 0xFF181818 : 0xFFA6A6A6);
+        c.drawCircle(wcx, wcy, wr, p);
+        p.setColor(dark ? 0xFF1F1F1F : 0xFFB2B2B2);
+        c.drawCircle(wcx, wcy, winner, p);
+        p.setColor(dark ? 0xFF2A2A2A : 0xFFBEBEBE);
+        c.drawCircle(wcx, wcy, winner * 0.60f, p);
+
+        // glossy highlight arc near the top of the ring
+        p.setColor(dark ? 0x30FFFFFF : 0x88FFFFFF);
+        p.setStrokeWidth(5 * d);
+        float inset = wr * 0.08f;
+        c.drawArc(new RectF(wcx - wr + inset, wcy - wr + inset, wcx + wr - inset, wcy + wr - inset),
+                202, 136, false, p);
+
+        // small gloss on select button
+        p.setColor(dark ? 0x22FFFFFF : 0xAAFFFFFF);
+        p.setStrokeWidth(3.5f * d);
+        float ri = winner * 0.60f * 0.55f;
+        c.drawArc(new RectF(wcx - ri, wcy - ri, wcx + ri, wcy + ri), 205, 130, false, p);
 
         float midR = (wr + winner) / 2f;
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFF555555);
+        p.setColor(wheelText());
         p.setTypeface(Typeface.DEFAULT_BOLD);
         p.setTextSize(wr * 0.135f);
         p.setTextAlign(Paint.Align.CENTER);
@@ -1324,7 +1388,7 @@ public final class PodView extends View {
         float sgn = next ? 1f : -1f;
         float cx = wcx + sgn * midR, cy = wcy;
         float s = wr * 0.075f;
-        p.setStyle(Paint.Style.FILL); p.setColor(0xFF555555);
+        p.setStyle(Paint.Style.FILL); p.setColor(wheelText());
         for (int t = 0; t < 2; t++) {
             float bx = cx + sgn * (-s * 0.75f + t * s * 0.95f);
             Path pth = new Path();
@@ -1340,7 +1404,7 @@ public final class PodView extends View {
 
     private void drawPlayPause(Canvas c, float cy) {
         float s = wr * 0.075f;
-        p.setStyle(Paint.Style.FILL); p.setColor(0xFF555555);
+        p.setStyle(Paint.Style.FILL); p.setColor(wheelText());
         if (E.isPlaying()) {
             c.drawRect(wcx - s * 0.70f, cy - s, wcx - s * 0.20f, cy + s, p);
             c.drawRect(wcx + s * 0.20f, cy - s, wcx + s * 0.70f, cy + s, p);
@@ -1711,6 +1775,7 @@ public final class PodView extends View {
         s.rows.add(new Subsonic.Row("haptics", "Haptics", hapticsOn ? "On" : "Off", null));
         s.rows.add(new Subsonic.Row("click", "Click sound", clickSound ? "On" : "Off", null));
         s.rows.add(new Subsonic.Row("scroll", "Scroll speed", cap(scrollSpeed), null));
+        s.rows.add(new Subsonic.Row("body", "Body color", darkBody ? "Graphite" : "Silver", null));
         s.rows.add(new Subsonic.Row("sleep", "Sleep timer", sleepLabel(), null));
         s.rows.add(new Subsonic.Row("cache", "Cache limit", cacheCapLabel(), null));
         s.rows.add(new Subsonic.Row("server", "Server…", null, null));
@@ -1752,6 +1817,10 @@ public final class PodView extends View {
                 scrollSpeed = "slow".equals(scrollSpeed) ? "normal"
                         : "normal".equals(scrollSpeed) ? "fast" : "slow";
                 sp.edit().putString("scroll", scrollSpeed).apply();
+                break;
+            case "body":
+                darkBody = !darkBody;
+                sp.edit().putString("body", darkBody ? "graphite" : "silver").apply();
                 break;
             case "sleep":
                 if (E.sleepMinutes == 0) E.sleepMinutes = 15;

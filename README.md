@@ -24,7 +24,8 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
 - **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
 - **Remembers where you were** — queue, current track, playback position, shuffle/repeat and the open screen survive app restart / reboot (restored paused; press play to resume).
-- **In-app Settings** — haptics, iPod click sound, scroll speed, sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
+- **In-app Settings** — haptics, iPod click sound, scroll speed, body colour (Silver / Graphite), sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
+- **Visual polish** — glossy gradient click wheel with highlight arcs, album-art reflection under Now Playing cover art, and a Silver or Graphite body.
 - **Music-only device** — HOME + LAUNCHER intent filters.
 
 ## Controls
