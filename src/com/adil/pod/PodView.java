@@ -108,6 +108,11 @@ public final class PodView extends View {
         File cacheDir;
         final Map<String, CacheEntry> index = new LinkedHashMap<>();
         int playToken;
+        boolean autoStartPaused;
+        int autoSeekMs = -1;
+        boolean pausedRestore;
+        int pendingSeekMs = -1;
+        long lastPosSave;
         static class CacheEntry {
             String id, title, artist, album, cover, suffix;
             long size, lastUsed;
@@ -128,7 +133,15 @@ public final class PodView extends View {
             mp.setOnPreparedListener(m -> {
                 prepared = true;
                 ended = false;
-                try { m.start(); } catch (Exception e) { prepared = false; }
+                if (pendingSeekMs >= 0) {
+                    int p = pendingSeekMs;
+                    pendingSeekMs = -1;
+                    try { if (p > 0) m.seekTo(p); } catch (Exception ignored) { }
+                }
+                if (!pausedRestore) {
+                    try { m.start(); } catch (Exception e) { prepared = false; }
+                }
+                pausedRestore = false;
                 notifyChanged(); syncSession();
             });
             mp.setOnCompletionListener(m -> onTrackCompleted());
@@ -165,6 +178,7 @@ public final class PodView extends View {
 
         private void sessionPause() {
             try { if (mp.isPlaying()) mp.pause(); } catch (Exception ignored) { }
+            savePosition();
             notifyChanged(); syncSession();
         }
 
@@ -235,10 +249,77 @@ public final class PodView extends View {
             if (shuffleOn && !rows.isEmpty()) {
                 Subsonic.Row first = rows.get(((i % rows.size()) + rows.size()) % rows.size());
                 queue = shuffledWithFirst(rows, first);
+                saveQueueState();
                 playAt(0);
             } else {
                 queue = new ArrayList<>(rows);
+                saveQueueState();
                 playAt(i);
+            }
+        }
+
+        void saveQueueState() {
+            if (appCtx == null) return;
+            try {
+                SharedPreferences sp = appCtx.getSharedPreferences("pod_state", Context.MODE_PRIVATE);
+                sp.edit()
+                        .putString("queue", rowsToJson(queue).toString())
+                        .putString("base", rowsToJson(baseQueue).toString())
+                        .putBoolean("shuffle", shuffleOn)
+                        .putInt("repeat", repeatMode)
+                        .apply();
+            } catch (Exception ignored) { }
+        }
+
+        private void savePosLocked(int ms) {
+            if (appCtx == null || qidx < 0 || qidx >= queue.size()) return;
+            try {
+                appCtx.getSharedPreferences("pod_pos", Context.MODE_PRIVATE).edit()
+                        .putString("id", queue.get(qidx).id)
+                        .putInt("idx", qidx)
+                        .putInt("ms", Math.max(0, ms))
+                        .apply();
+                lastPosSave = SystemClock.uptimeMillis();
+            } catch (Exception ignored) { }
+        }
+
+        void savePosition() {
+            if (qidx < 0 || qidx >= queue.size()) return;
+            savePosLocked(positionMs());
+        }
+
+        boolean restoreQueueState(SharedPreferences stateSp) {
+            try {
+                if (!stateSp.contains("queue")) return false;
+                JSONArray qa = new JSONArray(stateSp.getString("queue", "[]"));
+                if (qa.length() == 0) return false;
+                List<Subsonic.Row> q = rowsFromJson(qa);
+                JSONArray ba = new JSONArray(stateSp.getString("base", "[]"));
+                List<Subsonic.Row> b = ba.length() > 0 ? rowsFromJson(ba) : new ArrayList<>(q);
+                int idx = 0;
+                SharedPreferences posSp = appCtx.getSharedPreferences("pod_pos", Context.MODE_PRIVATE);
+                String savedId = posSp.getString("id", "");
+                boolean found = false;
+                for (int k = 0; k < q.size(); k++) {
+                    if (q.get(k).id.equals(savedId)) { idx = k; found = true; break; }
+                }
+                if (!found) {
+                    idx = stateSp.getInt("qidx", 0);
+                    if (idx < 0 || idx >= q.size()) idx = 0;
+                }
+                int pos = found ? posSp.getInt("ms", 0) : 0;
+                shuffleOn = stateSp.getBoolean("shuffle", false);
+                repeatMode = stateSp.getInt("repeat", 0);
+                if (repeatMode < 0 || repeatMode > 2) repeatMode = 0;
+                queue = q;
+                baseQueue = new ArrayList<>(b);
+                qidx = idx;
+                autoStartPaused = true;
+                autoSeekMs = Math.max(0, pos);
+                playAt(idx);
+                return true;
+            } catch (Exception e) {
+                return false;
             }
         }
 
@@ -278,10 +359,13 @@ public final class PodView extends View {
                     qidx = idx >= 0 ? idx : 0;
                 }
             }
+            saveQueueState();
+            savePosLocked(0);
         }
 
         void cycleRepeat() {
             repeatMode = (repeatMode + 1) % 3;
+            saveQueueState();
         }
 
         private void onTrackCompleted() {
@@ -399,6 +483,10 @@ public final class PodView extends View {
             } catch (Exception ignored) { }
         }
 
+        private void savePositionOnPlay(int ms) {
+            savePosLocked(ms);
+        }
+
         private void touchLocked(String id) {
             CacheEntry ce = index.get(id);
             if (ce != null) {
@@ -460,6 +548,13 @@ public final class PodView extends View {
             if (art == null && curCover != null) loadArt(curCover);
             prepared = false;
             ended = false;
+            boolean startPaused = autoStartPaused;
+            int startPos = autoSeekMs;
+            autoStartPaused = false;
+            autoSeekMs = -1;
+            pausedRestore = startPaused;
+            pendingSeekMs = startPaused ? startPos : -1;
+            savePositionOnPlay(startPaused ? startPos : 0);
             final long token = ++playToken;
             syncSession();
             try { mp.reset(); } catch (Exception ignored) { }
@@ -557,7 +652,7 @@ public final class PodView extends View {
             if (qidx < 0) return;
             if (!prepared && ended) { ended = false; playAt(qidx); return; }
             try {
-                if (mp.isPlaying()) mp.pause();
+                if (mp.isPlaying()) { mp.pause(); savePosition(); }
                 else if (prepared) mp.start();
             } catch (Exception ignored) { }
             notifyChanged(); syncSession();
@@ -602,12 +697,146 @@ public final class PodView extends View {
         E.ensureInit(ctx);
     }
 
+    private static String optStr(JSONObject o, String k) {
+        if (o.isNull(k)) return null;
+        String v = o.optString(k, null);
+        return (v == null || v.isEmpty()) ? null : v;
+    }
+
+    private static JSONArray rowsToJson(List<Subsonic.Row> rows) throws Exception {
+        JSONArray a = new JSONArray();
+        for (Subsonic.Row r : rows) {
+            JSONObject o = new JSONObject();
+            o.put("id", r.id);
+            o.put("title", r.title == null ? "" : r.title);
+            if (r.sub != null) o.put("sub", r.sub);
+            if (r.cover != null) o.put("cover", r.cover);
+            o.put("artist", r.artist == null ? "" : r.artist);
+            o.put("album", r.album == null ? "" : r.album);
+            o.put("suffix", r.suffix == null ? "" : r.suffix);
+            a.put(o);
+        }
+        return a;
+    }
+
+    private static List<Subsonic.Row> rowsFromJson(JSONArray a) throws Exception {
+        List<Subsonic.Row> out = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            Subsonic.Row r = new Subsonic.Row(o.optString("id"), o.optString("title", ""),
+                    optStr(o, "sub"), optStr(o, "cover"));
+            r.artist = o.optString("artist", "");
+            r.album = o.optString("album", "");
+            r.suffix = o.optString("suffix", "");
+            out.add(r);
+        }
+        return out;
+    }
+
+    private void saveStackState() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (int i = 1; i < stack.size(); i++) {
+                Screen s = stack.get(i);
+                JSONObject o = new JSONObject();
+                o.put("kind", s.kind);
+                o.put("title", s.title == null ? "" : s.title);
+                if (s.ctx != null) o.put("ctx", s.ctx);
+                o.put("sel", s.sel);
+                arr.put(o);
+            }
+            getContext().getSharedPreferences("pod_state", Context.MODE_PRIVATE).edit()
+                    .putString("stack", arr.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Persist queue, open screens and playback position (called on pause/stop/reboot). */
+    public void saveStateNow() {
+        saveStackState();
+        E.saveQueueState();
+        E.savePosition();
+    }
+
+    private boolean restoreState() {
+        SharedPreferences stateSp = getContext().getSharedPreferences("pod_state", Context.MODE_PRIVATE);
+        try {
+            if (!stateSp.contains("queue")) return false;
+            stack.clear();
+            stack.add(rootScreen());
+            if (stateSp.contains("stack")) {
+                JSONArray arr = new JSONArray(stateSp.getString("stack", "[]"));
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    String kind = o.optString("kind", "");
+                    if (kind.isEmpty() || "root".equals(kind)) continue;
+                    Screen s = new Screen(kind, o.optString("title", ""));
+                    s.ctx = optStr(o, "ctx");
+                    s.sel = o.optInt("sel", 0);
+                    stack.add(s);
+                    restoreScreenData(s);
+                }
+            }
+            return E.restoreQueueState(stateSp);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void restoreScreenData(final Screen s) {
+        switch (s.kind) {
+            case "music":
+                s.rows.add(new Subsonic.Row("artists", "Artists", null, null));
+                s.rows.add(new Subsonic.Row("albums", "Albums", null, null));
+                s.rows.add(new Subsonic.Row("songs", "Songs", null, null));
+                break;
+            case "settings":
+                fillSettings(s);
+                break;
+            case "downloaded":
+                s.rows = E.downloadedRows();
+                if (s.rows.isEmpty()) s.err = "No downloaded songs";
+                break;
+            case "artists":
+                load(s, () -> s.rows = api.artists());
+                break;
+            case "albums":
+                load(s, () -> s.rows = api.allAlbums());
+                break;
+            case "playlists":
+                load(s, () -> s.rows = api.playlists());
+                break;
+            case "songs":
+                if ("Shuffle".equals(s.title)) {
+                    load(s, () -> {
+                        List<Subsonic.Row> r = api.songs();
+                        Collections.shuffle(r);
+                        s.rows = r;
+                    });
+                } else {
+                    load(s, () -> s.rows = api.songs());
+                }
+                break;
+            case "artist":
+                load(s, () -> s.rows = api.artistAlbums(s.ctx));
+                break;
+            case "album":
+                load(s, () -> s.rows = api.albumSongs(s.ctx));
+                break;
+            case "playlist":
+                load(s, () -> s.rows = api.playlistSongs(s.ctx));
+                break;
+            default:
+                break;
+        }
+    }
+
     public void start(Subsonic api) {
         E.ensureInit(getContext());
         E.api = api;
         E.view = this;
         this.api = api;
-        resetToRoot();
+        if (!restoreState()) resetToRoot();
+        invalidate();
     }
 
     private Screen rootScreen() {
@@ -624,6 +853,7 @@ public final class PodView extends View {
     private void resetToRoot() {
         stack.clear();
         stack.add(rootScreen());
+        saveStackState();
         invalidate();
     }
 
@@ -1071,6 +1301,7 @@ public final class PodView extends View {
                     stripTap = false;
                     feedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     openNowPlaying();
+                    saveStackState();
                 }
                 else if (centerDown) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
                 else if (wheelDown && !rotated) { feedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
@@ -1109,6 +1340,7 @@ public final class PodView extends View {
         int old = s.sel;
         s.sel = Math.max(0, Math.min(s.rows.size() - 1, s.sel + dir));
         if (s.sel != old) feedback(HapticFeedbackConstants.CLOCK_TICK);
+        if (s.sel != old) saveStackState();
         invalidate();
     }
 
@@ -1126,7 +1358,7 @@ public final class PodView extends View {
     }
 
     public void menuClick() {
-        if (stack.size() > 1) { stack.remove(stack.size() - 1); invalidate(); }
+        if (stack.size() > 1) { stack.remove(stack.size() - 1); invalidate(); saveStackState(); }
     }
 
     // ---------------- navigation ----------------
@@ -1174,6 +1406,7 @@ public final class PodView extends View {
                 handleSetting(s, r.id);
                 break;
         }
+        saveStackState();
     }
 
     private void openSettings() {
@@ -1319,6 +1552,11 @@ public final class PodView extends View {
             final String e = err;
             ui.post(() -> {
                 s.loading = false; s.err = e;
+                if (s.err == null && !s.rows.isEmpty()) {
+                    s.sel = Math.max(0, Math.min(s.rows.size() - 1, s.sel));
+                } else if (s.rows.isEmpty()) {
+                    s.sel = 0;
+                }
                 if (s.autoPlay && s.err == null && !s.rows.isEmpty()) playFrom(s, 0);
                 invalidate();
             });
@@ -1341,6 +1579,8 @@ public final class PodView extends View {
             if (isAttachedToWindow()) {
                 E.sleepTick();
                 if ("settings".equals(top().kind) && E.sleepEndsAt > 0) fillSettings(top());
+                if (E.qidx >= 0 && E.isPlaying()
+                        && SystemClock.uptimeMillis() - E.lastPosSave > 2000) E.savePosition();
                 invalidate();
                 if (E.qidx >= 0 && SystemClock.uptimeMillis() - E.lastSync > 1000) syncSession();
                 ui.postDelayed(this, 500);

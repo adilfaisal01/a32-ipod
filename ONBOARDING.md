@@ -73,7 +73,7 @@ The wheel has to be **rotated** — drag your finger in a circular arc along the
 
 ## 6. Music keeps playing
 
-Now Playing fills the screen with album art and a progress bar (tap or drag the bar to seek). On list screens a strip under the list shows the current song, artist and a mini progress line — tap it to jump back to Now Playing:
+Now Playing fills the screen with album art and a progress bar (tap or drag the bar to seek). On list screens a strip under the list shows the current song, artist and a mini progress line — tap it to jump back to Now Playing. Reopening Pod after a restart or reboot restores your queue, track, position and open screen, paused where you left off.
 
 ![Now Playing: album art, title, progress](screenshots/onboarding/6-nowplaying.jpg)
 

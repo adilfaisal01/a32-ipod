@@ -20,6 +20,7 @@ Turn a spare **Galaxy A32 4G** into a music-only iPod Classic: strip the phone d
 - **Offline cache** — each played track is downloaded to `Android/data/com.adil.pod/files/cache` and played from there; a **Downloaded** list on the root menu plays them offline. LRU budget set in Settings (default 2 GB).
 - **Now Playing on the lock screen** via MediaSession + a MediaStyle notification (One UI media widget, headset/media keys work).
 - **Screen-off playback** (wake lock), and HOME press keeps your place (`singleInstance`).
+- **Remembers where you were** — queue, current track, playback position, shuffle/repeat and the open screen survive app restart / reboot (restored paused; press play to resume).
 - **In-app Settings** — haptics, iPod click sound, scroll speed, sleep timer, offline cache limit, change server, reload library; an *Android settings* row (and hardware BACK from the root) reaches the system Settings.
 - **Music-only device** — HOME + LAUNCHER intent filters.
 

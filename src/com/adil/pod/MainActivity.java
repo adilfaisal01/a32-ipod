@@ -67,6 +67,11 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
+    @Override protected void onPause() {
+        super.onPause();
+        if (started && pod != null) pod.saveStateNow();
+    }
+
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (started && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             int dir = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? -1 : 1;
