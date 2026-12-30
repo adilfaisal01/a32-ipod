@@ -86,10 +86,11 @@ public class PodView extends View {
 
     private float d;
     private float scrL, scrT, scrR, scrB;
+    private float stripH;
     private float wcx, wcy, wr, winner;
 
     // touch state
-    private boolean wheelDown, centerDown, rotated;
+    private boolean wheelDown, centerDown, rotated, stripTap;
     private double lastAng, accum;
 
     public PodView(Context ctx) {
@@ -158,7 +159,8 @@ public class PodView extends View {
         boolean playing = false;
         try { playing = mp.isPlaying(); } catch (Exception ignored) { }
         int dur = 0, pos = 0;
-        try { dur = mp.getDuration(); pos = mp.getCurrentPosition(); } catch (Exception ignored) { }
+        dur = durationMs();
+        pos = positionMs();
         if (dur < 0) dur = 0; if (pos < 0) pos = 0;
         MediaMetadata.Builder mb = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, curTitle == null ? "" : curTitle)
@@ -200,6 +202,7 @@ public class PodView extends View {
         float pad = 14 * d;
         scrL = pad; scrR = w - pad; scrT = 26 * d;
         scrB = scrT + (scrR - scrL) * 0.74f;
+        stripH = 32 * d;
         float top = scrB + 16 * d;
         float avail = h - top - 16 * d;
         wr = Math.min(w * 0.40f, avail / 2f - 6 * d);
@@ -220,6 +223,8 @@ public class PodView extends View {
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.2f * d); p.setColor(0xFF2B2B2B);
         c.drawRect(scrL, scrT, scrR, scrB, p);
 
+        drawNowPlayingStrip(c);
+
         Screen s = top();
         if ("nowplaying".equals(s.kind)) drawNowPlaying(c);
         else drawList(c, s);
@@ -235,32 +240,91 @@ public class PodView extends View {
         return text.substring(0, Math.max(0, n)) + "…";
     }
 
+    private int durationMs() {
+        try { return (prepared || mp.isPlaying()) ? Math.max(0, mp.getDuration()) : 0; }
+        catch (Exception e) { return 0; }
+    }
+
+    private int positionMs() {
+        try { return qidx >= 0 ? Math.max(0, mp.getCurrentPosition()) : 0; }
+        catch (Exception e) { return 0; }
+    }
+
+    /** Persistent top strip: current song, artist and a mini progress line. */
+    private void drawNowPlayingStrip(Canvas c) {
+        float x0 = scrL + 28 * d, x1 = scrR - 12 * d;
+
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFF2F2F2);
+        c.drawRect(scrL, scrT, scrR, scrT + stripH, p);
+
+        p.setColor(0xFF555555);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setTextSize(14 * d);
+        p.setTextAlign(Paint.Align.LEFT);
+        c.drawText("♪", scrL + 10 * d, scrT + 18 * d, p);
+
+        if (qidx < 0) {
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(11 * d);
+            p.setColor(0xFF999999);
+            c.drawText("Nothing playing", x0, scrT + 18 * d, p);
+        } else {
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextSize(12 * d);
+            p.setColor(0xFF111111);
+            c.drawText(fit(curTitle, x1 - x0), x0, scrT + 14 * d, p);
+
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(9.5f * d);
+            p.setColor(0xFF777777);
+            c.drawText(fit(curArtist, x1 - x0), x0, scrT + 26 * d, p);
+
+            int dur = durationMs();
+            if (dur > 0) {
+                int pos = positionMs();
+                float f = Math.min(1f, Math.max(0f, pos / (float) dur));
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFFD0D0D0);
+                c.drawRect(x0, scrT + 28.5f * d, x1, scrT + 30.5f * d, p);
+                p.setColor(0xFF222222);
+                c.drawRect(x0, scrT + 28.5f * d, x0 + (x1 - x0) * f, scrT + 30.5f * d, p);
+            }
+        }
+
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.5f * d);
+        p.setColor(0xFFBBBBBB);
+        c.drawLine(scrL, scrT + stripH, scrR, scrT + stripH, p);
+    }
+
     private void drawList(Canvas c, Screen s) {
         float x0 = scrL + 10 * d, x1 = scrR - 10 * d;
         float mid = (scrL + scrR) / 2f;
+        float contentTop = scrT + stripH;
 
         p.setStyle(Paint.Style.FILL);
         p.setTypeface(Typeface.DEFAULT_BOLD);
         p.setTextSize(17 * d);
         p.setColor(0xFF111111);
         p.setTextAlign(Paint.Align.CENTER);
-        c.drawText(s.title, mid, scrT + 30 * d, p);
+        c.drawText(s.title, mid, contentTop + 30 * d, p);
         p.setStrokeWidth(1.5f * d); p.setColor(0xFFBBBBBB);
-        c.drawLine(scrL, scrT + 38 * d, scrR, scrT + 38 * d, p);
+        c.drawLine(scrL, contentTop + 38 * d, scrR, contentTop + 38 * d, p);
 
-        float listTop = scrT + 42 * d;
+        float listTop = contentTop + 42 * d;
         float rowH = (scrB - listTop - 4 * d) / 6f;
 
         if (s.loading) {
             p.setTypeface(Typeface.DEFAULT); p.setTextSize(15 * d); p.setColor(0xFF666666);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText("Loading…", mid, (scrT + scrB) / 2f, p);
+            c.drawText("Loading…", mid, (contentTop + scrB) / 2f, p);
             return;
         }
         if (s.err != null) {
             p.setTypeface(Typeface.DEFAULT); p.setTextSize(13 * d); p.setColor(0xFFAA2222);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText(fit(s.err, scrR - scrL - 20 * d), mid, (scrT + scrB) / 2f, p);
+            c.drawText(fit(s.err, scrR - scrL - 20 * d), mid, (contentTop + scrB) / 2f, p);
             return;
         }
         int n = s.rows.size();
@@ -293,8 +357,9 @@ public class PodView extends View {
     private void drawNowPlaying(Canvas c) {
         float w = scrR - scrL;
         float mid = (scrL + scrR) / 2f;
-        float artS = Math.min(w - 56 * d, (scrB - scrT) * 0.56f);
-        float ax = mid - artS / 2f, ay = scrT + 12 * d;
+        float contentTop = scrT + stripH;
+        float artS = Math.min(w - 56 * d, Math.max(40 * d, scrB - contentTop - 132 * d));
+        float ax = mid - artS / 2f, ay = contentTop + 10 * d;
 
         if (art != null) {
             p.setStyle(Paint.Style.FILL);
@@ -318,16 +383,16 @@ public class PodView extends View {
 
         if (qidx >= 0 && !queue.isEmpty()) {
             p.setTextSize(11 * d); p.setColor(0xFF777777); p.setTextAlign(Paint.Align.RIGHT);
-            c.drawText((qidx + 1) + " of " + queue.size(), scrR - 12 * d, scrT + 18 * d, p);
+            c.drawText((qidx + 1) + " of " + queue.size(), scrR - 12 * d, contentTop + 16 * d, p);
         }
 
-        int dur = prepared || mp.isPlaying() ? mp.getDuration() : 0;
-        int pos = qidx >= 0 ? Math.max(0, mp.getCurrentPosition()) : 0;
+        int dur = durationMs();
+        int pos = positionMs();
         float barL = scrL + 26 * d, barR = scrR - 26 * d, barY = scrB - 30 * d;
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xFFD0D0D0); c.drawRect(barL, barY, barR, barY + 4 * d, p);
         if (dur > 0) {
-            float f = Math.min(1f, pos / (float) dur);
+            float f = Math.min(1f, Math.max(0f, pos / (float) dur));
             p.setColor(0xFF222222); c.drawRect(barL, barY, barL + (barR - barL) * f, barY + 4 * d, p);
         }
         p.setTextSize(11 * d); p.setColor(0xFF666666);
@@ -395,11 +460,23 @@ public class PodView extends View {
     }
 
     // ---------------- touch ----------------
+    private boolean inStrip(float x, float y) {
+        return x >= scrL && x <= scrR && y >= scrT && y <= scrT + stripH;
+    }
+
+    private void openNowPlaying() {
+        if (qidx < 0 || "nowplaying".equals(top().kind)) return;
+        stack.add(new Screen("nowplaying", "Now Playing"));
+        invalidate();
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
         double dx = e.getX() - wcx, dy = e.getY() - wcy;
         double dist = Math.hypot(dx, dy);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                stripTap = inStrip(e.getX(), e.getY());
+                if (stripTap) { wheelDown = centerDown = false; return true; }
                 centerDown = dist <= winner * 0.60f;
                 wheelDown = !centerDown && dist <= wr * 1.06;
                 lastAng = Math.atan2(dy, dx);
@@ -423,12 +500,19 @@ public class PodView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (centerDown) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
+                if (stripTap) {
+                    stripTap = false;
+                    if (inStrip(e.getX(), e.getY())) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                        openNowPlaying();
+                    }
+                }
+                else if (centerDown) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); centerClick(); }
                 else if (wheelDown && !rotated) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); sectorClick(Math.toDegrees(Math.atan2(dy, dx))); }
                 wheelDown = centerDown = false;
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                wheelDown = centerDown = false;
+                wheelDown = centerDown = stripTap = false;
                 return true;
         }
         return true;
@@ -493,9 +577,7 @@ public class PodView extends View {
                     invalidate();
                 } else if ("playlists".equals(r.id)) openPlaylists();
                 else if ("shuffle".equals(r.id)) openShuffle();
-                else if ("nowplaying".equals(r.id)) {
-                    if (qidx >= 0) { stack.add(new Screen("nowplaying", "Now Playing")); invalidate(); }
-                }
+                else if ("nowplaying".equals(r.id)) openNowPlaying();
                 else if ("settings".equals(r.id)) {
                     try {
                         Intent i = new Intent(android.provider.Settings.ACTION_SETTINGS);
